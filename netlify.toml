@@ -5,3 +5,10 @@
   for = "/sw.js"
   [headers.values]
     Cache-Control = "no-cache"
+
+# Стара адреса → нова (vmanevichah.com)
+[[redirects]]
+  from = "https://vmanevychakh.netlify.app/*"
+  to = "https://vmanevichah.com/:splat"
+  status = 301
+  force = true
