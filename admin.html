@@ -11,34 +11,217 @@
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body class="bg-gray-50 text-gray-900 pb-24 md:pb-0">
-<main class="max-w-5xl mx-auto px-4 py-5">
+<main class="max-w-6xl mx-auto px-4 py-5">
   <h1 class="text-2xl font-bold">Адмінка</h1>
   <div id="stats" class="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3"></div>
-  <h2 class="mt-6 text-lg font-bold">Скарги</h2>
-  <div id="reports" class="mt-3 space-y-3"></div>
+
+  <div id="tabs" class="mt-6 flex gap-2 overflow-x-auto no-scrollbar"></div>
+
+  <section id="tab-users" class="mt-4">
+    <div class="flex flex-wrap gap-2">
+      <input id="uSearch" placeholder="Пошук: ім'я, телефон, пошта" class="flex-1 min-w-[200px] border rounded-xl px-3 py-2 bg-white">
+      <select id="uSort" class="border rounded-xl px-3 py-2 bg-white">
+        <option value="created_at">Нові спочатку</option>
+        <option value="listings_total">Найбільше оголошень</option>
+        <option value="views_total">Найбільше переглядів</option>
+        <option value="msgs_received">Найбільше повідомлень</option>
+        <option value="last_sign_in_at">Нещодавно заходили</option>
+      </select>
+    </div>
+    <div id="users" class="mt-3 space-y-2"></div>
+  </section>
+
+  <section id="tab-listings" class="mt-4 hidden">
+    <div class="flex flex-wrap gap-2">
+      <input id="lSearch" placeholder="Пошук за назвою або автором" class="flex-1 min-w-[200px] border rounded-xl px-3 py-2 bg-white">
+      <select id="lSort" class="border rounded-xl px-3 py-2 bg-white">
+        <option value="created_at">Нові спочатку</option>
+        <option value="views">Найбільше переглядів</option>
+        <option value="msgs_from_buyers">Найбільше повідомлень</option>
+        <option value="chats">Найбільше розмов</option>
+      </select>
+    </div>
+    <div id="listings" class="mt-3"></div>
+  </section>
+
+  <section id="tab-reports" class="mt-4 hidden">
+    <div id="reports" class="space-y-3"></div>
+  </section>
 </main>
 
 <script type="module">
-import { sb, $, esc, initLayout, requireUser, timeAgo, photoUrl, toast } from '/js/app.js';
+import { sb, $, esc, initLayout, requireUser, timeAgo, photoUrl, toast, formatPhone } from '/js/app.js';
 
 const { profile } = await initLayout();
 await requireUser();
 if (!profile?.is_admin) { $('main').innerHTML = '<p class="text-center py-16">Доступ лише для адміністратора.</p>'; throw new Error('no'); }
 
-const count = async (table, f) => {
-  let q = sb.from(table).select('*', { count: 'exact', head: true });
-  if (f) q = f(q);
-  return (await q).count ?? 0;
-};
-const [users, active, today, open] = await Promise.all([
-  count('profiles'),
-  count('listings', (q) => q.eq('status', 'active')),
-  count('listings', (q) => q.gte('created_at', new Date(new Date().setHours(0, 0, 0, 0)).toISOString())),
-  count('reports', (q) => q.eq('resolved', false)),
-]);
-$('#stats').innerHTML = [['Користувачів', users], ['Активних оголошень', active], ['Нових сьогодні', today], ['Відкритих скарг', open]]
-  .map(([t, n]) => `<div class="bg-white rounded-2xl shadow-sm p-4"><div class="text-2xl font-extrabold">${n}</div><div class="text-sm text-gray-500">${t}</div></div>`).join('');
+const fmt = (n) => Number(n || 0).toLocaleString('uk-UA');
+const date = (d) => d ? new Date(d).toLocaleDateString('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const STATUS = { active: ['Активне', 'bg-emerald-100 text-emerald-800'], sold: ['Продано', 'bg-orange-100 text-orange-800'],
+  hidden: ['Приховане', 'bg-gray-100 text-gray-700'], blocked: ['Заблоковане', 'bg-red-100 text-red-800'], expired: ['Завершене', 'bg-gray-100 text-gray-500'] };
+const statusBadge = (s) => { const [t, c] = STATUS[s] || [s, 'bg-gray-100']; return `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${c}">${t}</span>`; };
 
+// ---------- Загальні цифри ----------
+const { data: sum } = await sb.rpc('admin_summary');
+$('#stats').innerHTML = [
+  ['Користувачів', sum?.users, `+${fmt(sum?.users_today)} сьогодні`],
+  ['З підтвердженим номером', sum?.users_verified, sum?.users ? Math.round(sum.users_verified / sum.users * 100) + '% від усіх' : ''],
+  ['Активних оголошень', sum?.listings_active, `+${fmt(sum?.listings_today)} сьогодні`],
+  ['Переглядів оголошень', sum?.views_total, 'за весь час'],
+  ['Розмов у чатах', sum?.chats, ''],
+  ['Повідомлень', sum?.messages, ''],
+  ['Відкритих скарг', sum?.reports_open, ''],
+].map(([t, n, sub]) => `<div class="bg-white rounded-2xl shadow-sm p-4"><div class="text-2xl font-extrabold">${fmt(n)}</div><div class="text-sm text-gray-600">${t}</div>${sub ? `<div class="text-xs text-gray-400">${sub}</div>` : ''}</div>`).join('');
+
+// ---------- Вкладки ----------
+const TABS = [['users', 'Користувачі'], ['listings', 'Оголошення'], ['reports', `Скарги${sum?.reports_open ? ' · ' + sum.reports_open : ''}`]];
+let tab = 'users';
+function renderTabs() {
+  $('#tabs').innerHTML = TABS.map(([k, t]) => `<button data-tab="${k}" class="shrink-0 px-4 py-2 rounded-full text-sm border ${tab === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white'}">${t}</button>`).join('');
+  TABS.forEach(([k]) => $('#tab-' + k).classList.toggle('hidden', k !== tab));
+}
+$('#tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; renderTabs(); if (tab === 'listings') loadListings(); } };
+renderTabs();
+
+// ---------- Таблиця оголошень (спільна для вкладки й картки користувача) ----------
+function listingsTable(rows, showAuthor) {
+  if (!rows.length) return '<p class="text-gray-500 text-sm py-4">Оголошень немає.</p>';
+  return `<div class="overflow-x-auto bg-white rounded-2xl shadow-sm"><table class="w-full text-sm">
+    <thead class="text-left text-xs text-gray-500 border-b"><tr>
+      <th class="p-3">Оголошення</th>${showAuthor ? '<th class="p-3">Автор</th>' : ''}
+      <th class="p-3">Статус</th><th class="p-3 text-right">👁 Перегляди</th><th class="p-3 text-right">💬 Розмов</th>
+      <th class="p-3 text-right">✉️ Повідомл. від покупців</th><th class="p-3">Подано</th><th class="p-3">Діє до</th>
+    </tr></thead><tbody>${rows.map((l) => `
+      <tr class="border-b last:border-0 hover:bg-gray-50">
+        <td class="p-3"><a href="/listing.html?id=${l.id}" target="_blank" class="flex items-center gap-2 hover:underline min-w-[200px]">
+          <img src="${esc(photoUrl(l.photo))}" class="w-10 h-10 rounded-lg object-cover bg-gray-100 shrink-0" alt="">
+          <span><span class="font-semibold">${esc(l.title)}</span><span class="block text-xs text-gray-500">${l.price === null ? 'договірна' : fmt(l.price) + ' грн'}${l.reports ? ` · <b class="text-red-600">скарг: ${l.reports}</b>` : ''}</span></span></a></td>
+        ${showAuthor ? `<td class="p-3"><button data-open-user="${l.user_id}" class="hover:underline text-left">${esc(l.user_name || '—')}</button></td>` : ''}
+        <td class="p-3">${statusBadge(l.status)}</td>
+        <td class="p-3 text-right font-semibold">${fmt(l.views)}</td>
+        <td class="p-3 text-right">${fmt(l.chats)}</td>
+        <td class="p-3 text-right">${fmt(l.msgs_from_buyers)}${l.last_message_at ? `<span class="block text-[11px] text-gray-400">ост. ${esc(timeAgo(l.last_message_at))}</span>` : ''}</td>
+        <td class="p-3 whitespace-nowrap">${date(l.created_at)}</td>
+        <td class="p-3 whitespace-nowrap">${l.status === 'active' ? date(l.expires_at) : '—'}</td>
+      </tr>`).join('')}</tbody></table></div>`;
+}
+
+// ---------- Користувачі ----------
+const { data: users = [] } = await sb.rpc('admin_users');
+const openUsers = new Set();
+
+function renderUsers() {
+  const q = $('#uSearch').value.trim().toLowerCase();
+  const key = $('#uSort').value;
+  const list = (users || []).filter((u) => !q || [u.name, u.email, u.phone].some((v) => String(v || '').toLowerCase().includes(q)))
+    .sort((a, b) => key === 'created_at' || key === 'last_sign_in_at'
+      ? new Date(b[key] || 0) - new Date(a[key] || 0) : (b[key] || 0) - (a[key] || 0));
+  $('#users').innerHTML = list.length ? list.map((u) => `
+    <div class="bg-white rounded-2xl shadow-sm">
+      <button data-user="${u.id}" class="w-full text-left p-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span class="flex items-center gap-3 min-w-[220px] flex-1">
+          <span class="w-10 h-10 rounded-full overflow-hidden bg-gray-200 grid place-items-center shrink-0">${u.avatar_url ? `<img src="${esc(u.avatar_url)}" class="w-full h-full object-cover" referrerpolicy="no-referrer">` : '👤'}</span>
+          <span class="min-w-0">
+            <span class="font-semibold">${esc(u.name || 'Без імені')}</span>
+            ${u.is_admin ? '<span class="text-[11px] font-semibold bg-sky-100 text-sky-800 px-2 rounded-full ml-1">адмін</span>' : ''}
+            ${u.is_banned ? '<span class="text-[11px] font-semibold bg-red-100 text-red-800 px-2 rounded-full ml-1">забанений</span>' : ''}
+            <span class="block text-xs text-gray-500 truncate">${esc(u.email || '')}</span>
+          </span>
+        </span>
+        <span class="min-w-[160px] text-sm">
+          ${u.phone ? `<span class="font-semibold">📱 ${esc(formatPhone(u.phone))}</span>` : '<span class="text-gray-400">номер не підтверджено</span>'}
+          <span class="block text-xs ${u.telegram ? 'text-emerald-700' : 'text-gray-400'}">${u.telegram ? (u.notify_telegram ? '✓ Telegram, сповіщення увімкн.' : '✓ Telegram, сповіщення вимкн.') : 'без Telegram'}</span>
+        </span>
+        <span class="grid grid-cols-4 gap-3 text-center text-xs text-gray-500">
+          <span><b class="block text-base text-gray-900">${fmt(u.listings_active)}<span class="text-gray-400 font-normal">/${fmt(u.listings_total)}</span></b>актив./усього</span>
+          <span><b class="block text-base text-gray-900">${fmt(u.views_total)}</b>переглядів</span>
+          <span><b class="block text-base text-gray-900">${fmt(u.msgs_received)}</b>отримав повід.</span>
+          <span><b class="block text-base text-gray-900">${fmt(u.msgs_sent)}</b>написав</span>
+        </span>
+        <span class="text-xs text-gray-500 min-w-[140px]">з ${date(u.created_at)}<span class="block">заходив ${u.last_sign_in_at ? esc(timeAgo(u.last_sign_in_at)) : '—'}</span></span>
+      </button>
+      <div data-detail="${u.id}" class="${openUsers.has(u.id) ? '' : 'hidden'} border-t p-4 bg-gray-50 rounded-b-2xl"></div>
+    </div>`).join('') : '<p class="text-gray-500">Нікого не знайдено.</p>';
+  openUsers.forEach((id) => loadUserDetail(id));
+}
+
+async function loadUserDetail(id) {
+  const box = document.querySelector(`[data-detail="${id}"]`);
+  if (!box) return;
+  const u = users.find((x) => x.id === id);
+  box.innerHTML = '<p class="text-sm text-gray-500">Завантажую…</p>';
+  const { data: rows = [] } = await sb.rpc('admin_listings', { p_user: id });
+  box.innerHTML = `
+    <div class="flex flex-wrap gap-2 mb-3 text-sm">
+      <span class="text-gray-600">Розмов як продавець: <b>${fmt(u.chats_as_seller)}</b> · як покупець: <b>${fmt(u.chats_as_buyer)}</b> · ліміт активних: <b>${fmt(u.max_active)}</b></span>
+      <span class="flex-1"></span>
+      ${u.phone ? `<a href="tel:${esc(u.phone)}" class="px-3 py-1 rounded-lg border bg-white">📞 Подзвонити</a>` : ''}
+      <button data-limit="${u.id}" class="px-3 py-1 rounded-lg border bg-white">Змінити ліміт</button>
+      ${u.is_admin ? '' : `<button data-ban="${u.id}" class="px-3 py-1 rounded-lg ${u.is_banned ? 'border bg-white' : 'bg-red-600 text-white'}">${u.is_banned ? 'Зняти бан' : 'Забанити'}</button>`}
+    </div>
+    ${listingsTable(rows || [], false)}`;
+}
+
+$('#users').onclick = async (e) => {
+  const head = e.target.closest('[data-user]');
+  if (head) {
+    const id = head.dataset.user;
+    const box = document.querySelector(`[data-detail="${id}"]`);
+    if (openUsers.has(id)) { openUsers.delete(id); box.classList.add('hidden'); }
+    else { openUsers.add(id); box.classList.remove('hidden'); loadUserDetail(id); }
+    return;
+  }
+  const ban = e.target.closest('[data-ban]');
+  if (ban) {
+    const u = users.find((x) => x.id === ban.dataset.ban);
+    const to = !u.is_banned;
+    if (!confirm(to ? `Забанити «${u.name}»? Він не зможе подавати оголошення й писати, а його активні оголошення буде заблоковано.` : `Зняти бан з «${u.name}»?`)) return;
+    const { error } = await sb.from('profiles').update({ is_banned: to }).eq('id', u.id);
+    if (error) return toast('Не вдалося', 'error');
+    if (to) await sb.from('listings').update({ status: 'blocked' }).eq('user_id', u.id).eq('status', 'active');
+    u.is_banned = to; toast(to ? 'Забанено' : 'Бан знято'); renderUsers();
+    return;
+  }
+  const lim = e.target.closest('[data-limit]');
+  if (lim) {
+    const u = users.find((x) => x.id === lim.dataset.limit);
+    const v = prompt(`Скільки активних оголошень дозволити «${u.name}»? (звичайно 30)`, u.max_active);
+    if (v === null) return;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0) return toast('Введіть ціле число', 'error');
+    const { error } = await sb.from('profiles').update({ max_active_listings: n === 30 ? null : n }).eq('id', u.id);
+    if (error) return toast('Не вдалося', 'error');
+    u.max_active = n; toast('Ліміт змінено'); renderUsers();
+  }
+};
+$('#uSearch').oninput = renderUsers;
+$('#uSort').onchange = renderUsers;
+renderUsers();
+
+// ---------- Усі оголошення ----------
+let allListings = null;
+async function loadListings() {
+  if (!allListings) {
+    $('#listings').innerHTML = '<p class="text-sm text-gray-500">Завантажую…</p>';
+    allListings = (await sb.rpc('admin_listings')).data || [];
+  }
+  const q = $('#lSearch').value.trim().toLowerCase();
+  const key = $('#lSort').value;
+  const rows = allListings.filter((l) => !q || [l.title, l.user_name].some((v) => String(v || '').toLowerCase().includes(q)))
+    .sort((a, b) => key === 'created_at' ? new Date(b.created_at) - new Date(a.created_at) : (b[key] || 0) - (a[key] || 0));
+  $('#listings').innerHTML = listingsTable(rows, true);
+}
+$('#lSearch').oninput = loadListings;
+$('#lSort').onchange = loadListings;
+$('#listings').onclick = (e) => {
+  const b = e.target.closest('[data-open-user]'); if (!b) return;
+  tab = 'users'; renderTabs();
+  $('#uSearch').value = ''; openUsers.add(b.dataset.openUser); renderUsers();
+  document.querySelector(`[data-user="${b.dataset.openUser}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+// ---------- Скарги ----------
 async function loadReports() {
   const { data } = await sb.from('reports')
     .select('id, reason, created_at, listing_id, listings(id,title,photos,status,user_id, profiles(name,is_banned)), reporter:profiles!reports_reporter_id_fkey(name)')
