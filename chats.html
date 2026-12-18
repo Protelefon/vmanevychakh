@@ -15,6 +15,7 @@
   <div class="md:grid md:grid-cols-[340px_1fr] md:gap-4 chat-h">
     <section id="listPane" class="bg-white md:rounded-2xl md:shadow-sm overflow-y-auto h-full pb-20 md:pb-0">
       <h1 class="text-xl font-bold p-4 border-b">Чати</h1>
+      <div id="tgHint"></div>
       <div id="convList"></div>
     </section>
     <section id="chatPane" class="hidden md:flex bg-white md:rounded-2xl md:shadow-sm flex-col h-full overflow-hidden">
@@ -24,7 +25,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, requireUser, photoUrl, formatPrice, timeAgo, refreshUnread, toast } from '/js/app.js';
+import { sb, $, esc, param, initLayout, requireUser, photoUrl, formatPrice, timeAgo, refreshUnread, toast, beep } from '/js/app.js';
 
 await initLayout('chats');
 const user = await requireUser();
@@ -33,6 +34,13 @@ const mobile = () => window.matchMedia('(max-width: 767px)').matches;
 let convs = [];
 let unreadBy = {};
 let openId = null;
+
+// Хто ще не підключив Telegram — підказуємо, як не пропускати відповіді
+sb.rpc('my_settings').then(({ data: st }) => {
+  if (st && !st.telegram_connected) {
+    $('#tgHint').innerHTML = `<a href="/my.html" class="block m-3 p-3 rounded-xl bg-sky-50 text-sky-900 text-sm">🔔 <b>Не пропускайте відповіді.</b> Підтвердьте номер через Telegram — і сповіщення про нові повідомлення приходитимуть туди.</a>`;
+  }
+});
 
 async function loadList() {
   const [{ data }, { data: unread }] = await Promise.all([
@@ -178,6 +186,7 @@ sb.channel('my-messages')
     if (m.conversation_id === openId && document.visibilityState === 'visible') {
       bump(m.conversation_id, m.body, m.created_at); markRead(openId);
     } else {
+      beep();
       unreadBy[m.conversation_id] = (unreadBy[m.conversation_id] || 0) + 1;
       bump(m.conversation_id, m.body, m.created_at);
       refreshUnread();

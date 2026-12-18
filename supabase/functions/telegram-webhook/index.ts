@@ -39,6 +39,68 @@ function prettyPhone(p: string) {
     : "+" + d;
 }
 
+const esc = (s: unknown) =>
+  String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const MESSAGE_DELAY_MS = 20_000; // якщо людина зараз у чаті й прочитала — не турбуємо
+
+// deno-lint-ignore no-explicit-any
+async function handleInternal(p: any) {
+  if (p?.type === "new_message" && Number(p.message_id)) return notifyNewMessage(Number(p.message_id));
+  if (p?.type === "expiring") return notifyExpiring();
+}
+
+async function notifyNewMessage(messageId: number) {
+  await sleep(MESSAGE_DELAY_MS);
+  const { data: m } = await sb.from("messages")
+    .select("id, conversation_id, sender_id, body, created_at, read_at").eq("id", messageId).maybeSingle();
+  if (!m || m.read_at) return;
+
+  const { data: c } = await sb.from("conversations")
+    .select("id, buyer_id, seller_id, listings(title)").eq("id", m.conversation_id).maybeSingle();
+  if (!c) return;
+  const recipientId = m.sender_id === c.buyer_id ? c.seller_id : c.buyer_id;
+
+  // Сповіщаємо лише про перше непрочитане: поки людина не відкрила чат, не засипаємо її
+  const { count } = await sb.from("messages").select("id", { count: "exact", head: true })
+    .eq("conversation_id", m.conversation_id).neq("sender_id", recipientId)
+    .is("read_at", null).lt("created_at", m.created_at);
+  if (count) return;
+
+  const [{ data: to }, { data: from }] = await Promise.all([
+    sb.from("profiles").select("telegram_id, notify_telegram, is_banned").eq("id", recipientId).maybeSingle(),
+    sb.from("profiles").select("name").eq("id", m.sender_id).maybeSingle(),
+  ]);
+  if (!to?.telegram_id || !to.notify_telegram || to.is_banned) return;
+
+  // deno-lint-ignore no-explicit-any
+  const title = (c as any).listings?.title ?? "оголошення";
+  await send(to.telegram_id,
+    `💬 <b>${esc(from?.name || "Користувач")}</b> пише вам про «${esc(clip(title, 60))}»:\n\n${esc(clip(m.body, 300))}`,
+    { inline_keyboard: [[{ text: "Відповісти на сайті", url: `${SITE}/chats.html?c=${c.id}` }]] });
+}
+
+async function notifyExpiring() {
+  const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  const { data: rows } = await sb.from("listings")
+    .select("id, title, expires_at, user_id")
+    .eq("status", "active").is("expiry_notified_at", null)
+    .lte("expires_at", soon).gt("expires_at", new Date().toISOString())
+    .limit(500);
+  for (const l of rows ?? []) {
+    const { data: u } = await sb.from("profiles").select("telegram_id, notify_telegram").eq("id", l.user_id).maybeSingle();
+    if (u?.telegram_id && u.notify_telegram) {
+      const date = new Date(l.expires_at).toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "Europe/Kyiv" });
+      await send(u.telegram_id,
+        `⏳ Ваше оголошення «${esc(clip(l.title, 60))}» зникне з сайту <b>${date}</b>.\n\nЯкщо ще актуально — натисніть «Продовжити» на сторінці оголошення.`,
+        { inline_keyboard: [[{ text: "Продовжити на 60 днів", url: `${SITE}/listing.html?id=${l.id}` }]] });
+      await sleep(60); // не перевищувати ліміти Telegram
+    }
+    await sb.from("listings").update({ expiry_notified_at: new Date().toISOString() }).eq("id", l.id);
+  }
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
 
@@ -64,6 +126,21 @@ Deno.serve(async (req) => {
   }
 
   if (req.method !== "POST") return json({ ok: true });
+
+  // Виклики від самої бази (нове повідомлення, нагадування про термін)
+  const internal = req.headers.get("x-vm-internal");
+  if (internal) {
+    const { data: s } = await sb.from("app_internal").select("value").eq("key", "notify_secret").maybeSingle();
+    if (!s?.value || internal !== s.value) return json({ error: "forbidden" }, 401);
+    const payload = await req.json().catch(() => ({}));
+    const task = handleInternal(payload).catch((e) => console.error("internal", e));
+    // відповідаємо базі одразу, а сповіщення доробляємо у фоні
+    // deno-lint-ignore no-explicit-any
+    const rt = (globalThis as any).EdgeRuntime;
+    if (rt?.waitUntil) rt.waitUntil(task); else await task;
+    return json({ ok: true });
+  }
+
   if (req.headers.get("x-telegram-bot-api-secret-token") !== (await webhookSecret())) {
     return json({ error: "forbidden" }, 401);
   }
@@ -79,7 +156,7 @@ Deno.serve(async (req) => {
       const token = msg.text.split(/\s+/)[1] ?? "";
       if (!UUID_RE.test(token)) {
         await send(chatId,
-          `Вітаю! Це бот сайту <b>ВМаневичах</b>.\n\nЩоб підтвердити номер, зайдіть на ${SITE}, відкрийте «Моє» і натисніть «Підтвердити номер через Telegram».`);
+          `Вітаю! Це бот сайту <b>ВМаневичах</b>. Тут приходять сповіщення про нові повідомлення в чатах.\n\nЩоб підтвердити номер, зайдіть на ${SITE}, відкрийте «Моє» і натисніть «Підтвердити номер через Telegram».`);
         return json({ ok: true });
       }
       const { data: v } = await sb.from("phone_verifications")
@@ -136,12 +213,12 @@ Deno.serve(async (req) => {
       await sb.from("phone_verifications").update({ used_at: new Date().toISOString() }).eq("token", v.token);
 
       await send(chatId,
-        `✅ Номер <b>${prettyPhone(phone)}</b> підтверджено!\n\nПоверніться на сайт — тепер можна подавати оголошення:\n${SITE}`,
+        `✅ Номер <b>${prettyPhone(phone)}</b> підтверджено!\n\nПоверніться на сайт — тепер можна подавати оголошення:\n${SITE}\n\nСюди ж приходитимуть сповіщення про нові повідомлення від покупців.`,
         { remove_keyboard: true });
       return json({ ok: true });
     }
 
-    await send(chatId, `Цей бот лише підтверджує номер для ${SITE}. Відкрийте його з сайту через «Моє» → «Підтвердити номер».`);
+    await send(chatId, `Цей бот підтверджує номер і надсилає сповіщення з ${SITE}. Відповідати на повідомлення потрібно на сайті — натисніть кнопку під сповіщенням.`);
   } catch (e) {
     console.error(e);
   }

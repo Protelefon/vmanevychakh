@@ -1,5 +1,5 @@
 // Service worker: дозволяє «встановити» сайт на телефон і відкривати без мережі базові файли.
-const CACHE = 'vm-v1';
+const CACHE = 'vm-v2';
 const SHELL = ['/', '/index.html', '/listing.html', '/new.html', '/my.html', '/chats.html',
   '/css/style.css', '/js/app.js', '/js/config.js', '/icons/icon.svg', '/icons/placeholder.svg'];
 

@@ -61,8 +61,57 @@ export function listingCard(l) {
       <div class="mt-1 text-lg font-bold text-emerald-700">${esc(formatPrice(l))}</div>
       <div class="mt-1 text-xs text-gray-500">${esc(l.locality)} · ${esc(timeAgo(l.created_at))}</div>
       ${l.status === 'sold' ? '<div class="mt-1 text-xs font-semibold text-orange-600">Продано</div>' : ''}
+      ${l.status === 'expired' ? '<div class="mt-1 text-xs font-semibold text-gray-500">Термін показу завершився</div>' : ''}
     </div>
   </a>`;
+}
+
+// ---------- Ліміти й термін показу ----------
+
+export const LISTING_DAYS = 60;
+
+export function formatDate(d) {
+  return new Date(d).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' });
+}
+
+export function daysLeft(l) {
+  return Math.ceil((new Date(l.expires_at) - Date.now()) / 86400000);
+}
+
+// Зрозумілий текст замість технічної помилки бази
+export function listingErrorText(err) {
+  const m = String(err?.message || err || '');
+  const lim = m.match(/LIMIT_ACTIVE:(\d+)/);
+  if (lim) return `У вас уже ${lim[1]} активних оголошень — це максимум. Позначте продане «Продано» або приховайте непотрібне.`;
+  if (m.includes('DUPLICATE_LISTING')) return 'У вас уже є оголошення з такою назвою. Відредагуйте його замість нового.';
+  if (m.includes('listings_photos_max')) return 'Забагато фото: можна до 8.';
+  if (m.includes('BAD_PHOTO_PATH')) return 'Не вдалося прикріпити фото. Оновіть сторінку і спробуйте ще раз.';
+  if (m.includes('NOT_RENEWABLE')) return 'Це оголошення не можна продовжити.';
+  return 'Помилка: ' + (m || 'не вдалося зберегти');
+}
+
+// ---------- Сповіщення на сайті: звук і лічильник у вкладці ----------
+
+let _audio;
+export function beep() {
+  try {
+    _audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const t = _audio.currentTime;
+    [880, 1320].forEach((f, i) => {
+      const o = _audio.createOscillator(); const g = _audio.createGain();
+      o.frequency.value = f; o.connect(g); g.connect(_audio.destination);
+      g.gain.setValueAtTime(0.0001, t + i * 0.15);
+      g.gain.exponentialRampToValueAtTime(0.15, t + i * 0.15 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.15 + 0.14);
+      o.start(t + i * 0.15); o.stop(t + i * 0.15 + 0.15);
+    });
+  } catch { /* браузер не дозволив звук — нічого страшного */ }
+}
+
+let _baseTitle;
+function setTitleCount(n) {
+  _baseTitle ??= document.title.replace(/^\(\d+\+?\)\s*/, '');
+  document.title = n ? `(${n > 99 ? '99+' : n}) ${_baseTitle}` : _baseTitle;
 }
 
 // ---------- Вхід / користувач ----------
@@ -100,7 +149,7 @@ export async function renderPhoneVerify(el, onDone) {
         <div class="text-3xl leading-none">📱</div>
         <div>
           <h2 class="font-bold text-lg">Підтвердіть номер телефону</h2>
-          <p class="text-gray-600 text-sm mt-1">Щоб подавати оголошення, один раз підтвердіть свій номер через Telegram. Відкриється наш бот — натисніть у ньому «Поділитися номером». Це займе 10 секунд.</p>
+          <p class="text-gray-600 text-sm mt-1">Щоб подавати оголошення й отримувати в Telegram сповіщення про нові повідомлення, один раз підтвердіть свій номер. Відкриється наш бот — натисніть у ньому «Поділитися номером». Це займе 10 секунд.</p>
         </div>
       </div>
       <a data-tg-link target="_blank" rel="noopener" class="mt-4 flex items-center justify-center gap-2 w-full px-3 text-center bg-sky-500 hover:bg-sky-600 text-white font-semibold py-3 rounded-xl opacity-60 pointer-events-none">
@@ -213,7 +262,20 @@ export async function initLayout(active = '') {
   $('#loginBtn')?.addEventListener('click', signIn);
   $('#userBtn')?.addEventListener('click', () => { if (confirm('Вийти з акаунта?')) signOut(); });
 
-  if (user) refreshUnread();
+  if (user) {
+    refreshUnread();
+    // На всіх сторінках, крім чатів (там своя логіка): нове повідомлення → звук і лічильник
+    if (location.pathname !== '/chats.html') {
+      sb.channel('unread-watch')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => {
+          if (p.new.sender_id === user.id) return;
+          beep();
+          refreshUnread();
+          toast('💬 Нове повідомлення — відкрийте «Чати»');
+        })
+        .subscribe();
+    }
+  }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   return { user, profile };
 }
@@ -224,6 +286,7 @@ export async function refreshUnread() {
     el.textContent = data > 99 ? '99+' : data;
     el.classList.toggle('hidden', !data);
   });
+  setTitleCount(data || 0);
 }
 
 // ---------- Довідники ----------

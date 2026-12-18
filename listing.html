@@ -16,7 +16,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone } from '/js/app.js';
+import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone, formatDate, daysLeft, listingErrorText, LISTING_DAYS } from '/js/app.js';
 
 const { user, profile } = await initLayout();
 const id = Number(param('id'));
@@ -32,7 +32,7 @@ if (error || !l) {
   sb.rpc('increment_views', { p_listing_id: id });
   const isOwner = user && user.id === l.user_id;
   const photos = l.photos?.length ? l.photos : [null];
-  const statusNote = { sold: 'Продано', hidden: 'Приховано (бачиш лише ти)', blocked: 'Заблоковано модератором' }[l.status];
+  const statusNote = { sold: 'Продано', hidden: 'Приховано (бачиш лише ти)', blocked: 'Заблоковано модератором', expired: 'Термін показу завершився — оголошення бачиш лише ти. Натисни «Продовжити», щоб повернути його на сайт.' }[l.status];
 
   $('#box').className = '';
   $('#box').innerHTML = `
@@ -92,14 +92,21 @@ if (error || !l) {
   if (isOwner) {
     A.innerHTML =
       (l.status !== 'blocked' ? `<a href="/new.html?id=${l.id}" class="block text-center w-full font-semibold py-3 rounded-xl bg-gray-900 text-white">✏️ Редагувати</a>` : '') +
+      (l.status === 'active' ? `<div class="text-sm ${daysLeft(l) <= 7 ? 'text-orange-600 font-semibold' : 'text-gray-500'}">Показується до ${formatDate(l.expires_at)}</div>` : '') +
+      (l.status === 'expired' || (l.status === 'active' && daysLeft(l) <= 7) ? btn('renew', `🔄 Продовжити на ${LISTING_DAYS} днів`, 'bg-emerald-600 text-white') : '') +
       (l.status === 'active' ? btn('sold', '✅ Позначити «Продано»', 'bg-emerald-600 text-white') + btn('hide', '🙈 Приховати', 'border') : '') +
       (l.status === 'sold' || l.status === 'hidden' ? btn('activate', '🔄 Знову активувати', 'bg-emerald-600 text-white') : '') +
       btn('del', '🗑 Видалити', 'text-red-600 border border-red-200');
     const setStatus = async (status) => {
       const { error } = await sb.from('listings').update({ status }).eq('id', l.id);
-      if (error) return toast('Не вдалося: ' + error.message, 'error');
+      if (error) return toast(listingErrorText(error), 'error');
       location.reload();
     };
+    $('#renew')?.addEventListener('click', async () => {
+      const { error } = await sb.rpc('renew_listing', { p_listing_id: l.id });
+      if (error) return toast(listingErrorText(error), 'error');
+      location.reload();
+    });
     $('#sold')?.addEventListener('click', () => setStatus('sold'));
     $('#hide')?.addEventListener('click', () => setStatus('hidden'));
     $('#activate')?.addEventListener('click', () => setStatus('active'));

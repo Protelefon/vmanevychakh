@@ -13,6 +13,7 @@
 <body class="bg-gray-50 text-gray-900 pb-24 md:pb-0">
 <main class="max-w-5xl mx-auto px-4 py-5">
   <div id="phoneBox" class="mb-4"></div>
+  <div id="notifyBox" class="mb-4"></div>
   <details id="profileBox" class="bg-white rounded-2xl shadow-sm p-5">
     <summary class="cursor-pointer font-bold flex items-center gap-3">
       <span id="avatar" class="w-10 h-10 rounded-full overflow-hidden bg-gray-200 grid place-items-center">👤</span>
@@ -31,7 +32,10 @@
   </details>
 
   <div class="mt-5 flex items-center justify-between gap-3">
-    <h1 class="text-2xl font-bold">Мої оголошення</h1>
+    <div>
+      <h1 class="text-2xl font-bold">Мої оголошення</h1>
+      <div id="limitNote" class="text-sm text-gray-500"></div>
+    </div>
     <a href="/new.html" class="bg-emerald-600 text-white font-semibold px-4 py-2 rounded-xl whitespace-nowrap">+ Нове</a>
   </div>
   <div id="tabs" class="mt-3 flex gap-2 overflow-x-auto no-scrollbar"></div>
@@ -40,7 +44,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, initLayout, requireUser, getProfile, getLocalities, listingCard, toast, signOut, renderPhoneVerify, formatPhone } from '/js/app.js';
+import { sb, $, esc, initLayout, requireUser, getProfile, getLocalities, listingCard, toast, signOut, renderPhoneVerify, formatPhone, formatDate, daysLeft, listingErrorText, LISTING_DAYS } from '/js/app.js';
 
 await initLayout('my');
 const user = await requireUser();
@@ -69,6 +73,21 @@ if (profile?.phone_verified_at) {
   renderPhoneVerify($('#phoneBox'), () => location.reload());
 }
 
+// Сповіщення в Telegram
+const { data: st } = await sb.rpc('my_settings');
+if (st?.telegram_connected) {
+  $('#notifyBox').innerHTML = `
+    <label class="bg-white rounded-2xl shadow-sm p-4 flex items-center gap-3 cursor-pointer">
+      <input id="notifyTg" type="checkbox" class="w-5 h-5" ${st.notify_telegram ? 'checked' : ''}>
+      <span><span class="font-semibold">🔔 Сповіщення в Telegram</span>
+      <span class="block text-xs text-gray-500">Нові повідомлення в чатах і нагадування, коли оголошення скоро завершиться</span></span>
+    </label>`;
+  $('#notifyTg').onchange = async (e) => {
+    const { error } = await sb.rpc('set_notify_telegram', { p_on: e.target.checked });
+    toast(error ? 'Не вдалося зберегти' : (e.target.checked ? 'Сповіщення увімкнено' : 'Сповіщення вимкнено'), error ? 'error' : 'ok');
+  };
+}
+
 $('#profileForm').onsubmit = async (e) => {
   e.preventDefault();
   const { error } = await sb.from('profiles').update({
@@ -82,26 +101,53 @@ $('#profileForm').onsubmit = async (e) => {
 $('#logout').onclick = signOut;
 
 const { data: all = [] } = await sb.from('listings')
-  .select('id,title,price,locality,photos,created_at,status,views')
+  .select('id,title,price,locality,photos,created_at,status,views,expires_at')
   .eq('user_id', user.id).order('created_at', { ascending: false });
 
 const tabs = [
-  ['active', 'Активні'], ['sold', 'Продані'], ['hidden', 'Приховані'], ['blocked', 'Заблоковані'],
+  ['active', 'Активні'], ['expired', 'Завершені'], ['sold', 'Продані'], ['hidden', 'Приховані'], ['blocked', 'Заблоковані'],
 ];
 let current = 'active';
 function render() {
   $('#tabs').innerHTML = tabs.map(([k, label]) => {
     const n = all.filter((l) => l.status === k).length;
-    if (k === 'blocked' && !n) return '';
+    if ((k === 'blocked' || k === 'expired') && !n) return '';
     return `<button data-tab="${k}" class="shrink-0 px-4 py-2 rounded-full text-sm border ${current === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white'}">${label} · ${n}</button>`;
   }).join('');
   const list = all.filter((l) => l.status === current);
-  $('#grid').innerHTML = list.map((l) => listingCard(l).replace('</a>', `<div class="px-3 pb-3 -mt-1 text-xs text-gray-500">👁 ${l.views}</div></a>`)).join('');
+  $('#grid').innerHTML = list.map((l) => {
+    const left = daysLeft(l);
+    const info = l.status === 'active'
+      ? `👁 ${l.views} · ${left <= 7 ? `<b class="text-orange-600">ще ${left} дн.</b>` : `до ${formatDate(l.expires_at)}`}`
+      : `👁 ${l.views}`;
+    const renew = l.status === 'expired' || (l.status === 'active' && left <= 7)
+      ? `<button data-renew="${l.id}" class="mx-3 mb-3 -mt-1 w-[calc(100%-1.5rem)] bg-emerald-600 text-white text-sm font-semibold py-2 rounded-xl">🔄 Продовжити на ${LISTING_DAYS} днів</button>`
+      : '';
+    return `<div class="bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col">${listingCard(l)
+      .replace('</a>', `<div class="px-3 pb-3 -mt-1 text-xs text-gray-500">${info}</div></a>`)
+      .replace('shadow-sm hover:shadow-md', '')}${renew}</div>`;
+  }).join('');
+  const active = all.filter((l) => l.status === 'active').length;
+  $('#limitNote').textContent = `Активних: ${active} з ${st?.max_active ?? 30}`;
   $('#empty').classList.toggle('hidden', list.length > 0);
   $('#empty').innerHTML = current === 'active'
     ? 'У тебе ще немає активних оголошень. <a href="/new.html" class="text-emerald-700 underline">Подати перше</a>'
-    : 'Тут порожньо.';
+    : current === 'expired'
+      ? 'Завершених немає.'
+      : 'Тут порожньо.';
 }
+$('#grid').onclick = async (e) => {
+  const b = e.target.closest('[data-renew]');
+  if (!b) return;
+  b.disabled = true; b.textContent = 'Продовжую…';
+  const id = Number(b.dataset.renew);
+  const { data, error } = await sb.rpc('renew_listing', { p_listing_id: id });
+  if (error) { toast(listingErrorText(error), 'error'); return render(); }
+  const l = all.find((x) => x.id === id);
+  l.status = 'active'; l.expires_at = data;
+  toast(`Продовжено до ${formatDate(data)}`);
+  render();
+};
 $('#tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { current = b.dataset.tab; render(); } };
 render();
 </script>

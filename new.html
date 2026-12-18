@@ -66,11 +66,12 @@
     </section>
 
     <button id="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold py-4 rounded-xl text-lg">Опублікувати</button>
+    <p id="daysNote" class="text-center text-xs text-gray-500"></p>
   </form>
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, requireUser, getCategories, getLocalities, getProfile, photoUrl, compressImage, toast, renderPhoneVerify } from '/js/app.js';
+import { sb, $, esc, param, initLayout, requireUser, getCategories, getLocalities, getProfile, photoUrl, compressImage, toast, renderPhoneVerify, listingErrorText, LISTING_DAYS } from '/js/app.js';
 import { MAX_PHOTOS } from '/js/config.js';
 
 await initLayout('new');
@@ -85,6 +86,23 @@ if (!editId && !(await getProfile())?.phone_verified_at) {
   throw new Error('phone-not-verified');
 }
 $('#maxP').textContent = MAX_PHOTOS;
+if (!editId) $('#daysNote').textContent = `Оголошення показується ${LISTING_DAYS} днів. Потім його можна продовжити одним натиском.`;
+
+// Ліміт активних оголошень — попереджаємо одразу, а не після заповнення форми
+if (!editId) {
+  const { data: st } = await sb.rpc('my_settings');
+  if (st && st.active_count >= st.max_active) {
+    $('#form').classList.add('hidden');
+    $('main').insertAdjacentHTML('beforeend', `
+      <div class="mt-4 bg-white rounded-2xl shadow-sm p-6 text-center">
+        <div class="text-4xl">📦</div>
+        <h2 class="font-bold text-lg mt-2">У вас ${st.active_count} активних оголошень — це максимум</h2>
+        <p class="text-gray-600 mt-2">Щоб подати нове, позначте продані речі «Продано» або приховайте непотрібні оголошення.</p>
+        <a href="/my.html" class="inline-block mt-4 bg-gray-900 text-white font-semibold px-5 py-3 rounded-xl">До моїх оголошень</a>
+      </div>`);
+    throw new Error('limit-reached');
+  }
+}
 
 const [cats, locs, profile] = await Promise.all([getCategories(), getLocalities(), getProfile()]);
 cats.forEach((c) => $('#category').insertAdjacentHTML('beforeend', `<option value="${c.id}">${c.icon || ''} ${esc(c.name)}</option>`));
@@ -161,6 +179,7 @@ $('#form').onsubmit = async (e) => {
       const path = `${user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
       const { error } = await sb.storage.from('listing-photos').upload(path, blob, { contentType: 'image/jpeg' });
       if (error) throw error;
+      p.path = path; // якщо збереження не вдасться — при повторі не вантажимо фото ще раз
       paths.push(path);
     }
     const row = {
@@ -187,7 +206,7 @@ $('#form').onsubmit = async (e) => {
     location.href = `/listing.html?id=${id}`;
   } catch (err) {
     console.error(err);
-    toast('Помилка: ' + (err.message || 'не вдалося зберегти'), 'error');
+    toast(listingErrorText(err), 'error');
     btn.disabled = false; btn.textContent = editId ? 'Зберегти зміни' : 'Опублікувати';
   }
 };
