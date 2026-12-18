@@ -70,12 +70,20 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, requireUser, getCategories, getLocalities, getProfile, photoUrl, compressImage, toast } from '/js/app.js';
+import { sb, $, esc, param, initLayout, requireUser, getCategories, getLocalities, getProfile, photoUrl, compressImage, toast, renderPhoneVerify } from '/js/app.js';
 import { MAX_PHOTOS } from '/js/config.js';
 
 await initLayout('new');
 const user = await requireUser();
 const editId = Number(param('id')) || null;
+
+// Без підтвердженого номера нове оголошення подати не можна
+if (!editId && !(await getProfile())?.phone_verified_at) {
+  $('#form').classList.add('hidden');
+  $('main').insertAdjacentHTML('beforeend', '<div id="phoneVerify" class="mt-4"></div>');
+  await renderPhoneVerify($('#phoneVerify'), () => location.reload());
+  throw new Error('phone-not-verified');
+}
 $('#maxP').textContent = MAX_PHOTOS;
 
 const [cats, locs, profile] = await Promise.all([getCategories(), getLocalities(), getProfile()]);

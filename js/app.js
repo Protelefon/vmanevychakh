@@ -1,6 +1,6 @@
 // Спільний код для всіх сторінок: підключення, вхід, шапка, утиліти.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_NAME } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_NAME, TELEGRAM_BOT } from './config.js';
 
 export const configured = !SUPABASE_URL.includes('ВАШ-ПРОЄКТ') && !SUPABASE_ANON_KEY.includes('ВСТАВ');
 export const sb = createClient(
@@ -78,8 +78,62 @@ export async function getProfile() {
   if (_profile !== undefined) return _profile;
   const user = await getUser();
   if (!user) return (_profile = null);
-  const { data } = await sb.from('profiles').select('*').eq('id', user.id).single();
+  const { data } = await sb.from('profiles').select(PROFILE_COLS).eq('id', user.id).single();
   return (_profile = data);
+}
+
+const PROFILE_COLS = 'id,name,avatar_url,locality,is_admin,is_banned,created_at,phone_verified_at,show_phone';
+
+// ---------- Підтвердження номера через Telegram ----------
+
+export function formatPhone(p) {
+  const d = String(p || '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('380')) return `+380 ${d.slice(3, 5)} ${d.slice(5, 8)} ${d.slice(8, 10)} ${d.slice(10)}`;
+  return d ? '+' + d : '';
+}
+
+// Малює блок «Підтвердіть номер» у el; коли бот підтвердить номер — викликає onDone()
+export async function renderPhoneVerify(el, onDone) {
+  el.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-sm p-5 border-2 border-sky-200">
+      <div class="flex items-start gap-3">
+        <div class="text-3xl leading-none">📱</div>
+        <div>
+          <h2 class="font-bold text-lg">Підтвердіть номер телефону</h2>
+          <p class="text-gray-600 text-sm mt-1">Щоб подавати оголошення, один раз підтвердіть свій номер через Telegram. Відкриється наш бот — натисніть у ньому «Поділитися номером». Це займе 10 секунд.</p>
+        </div>
+      </div>
+      <a data-tg-link target="_blank" rel="noopener" class="mt-4 flex items-center justify-center gap-2 w-full px-3 text-center bg-sky-500 hover:bg-sky-600 text-white font-semibold py-3 rounded-xl opacity-60 pointer-events-none">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M21.4 4.2 2.9 11.3c-1.3.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.5l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM8.9 14l9-5.7c.4-.3.8-.1.5.2l-7.6 6.9-.3 3.2L8.9 14z"/></svg>
+        Підтвердити через Telegram
+      </a>
+      <p data-tg-status class="text-xs text-gray-500 mt-2 text-center">Номер бачитимуть покупці лише після натискання «Показати телефон».</p>
+    </div>`;
+  const link = el.querySelector('[data-tg-link]');
+  const status = el.querySelector('[data-tg-status]');
+  const { data: token, error } = await sb.rpc('start_phone_verification');
+  if (error || !token) {
+    status.textContent = 'Не вдалося підготувати посилання. Оновіть сторінку.';
+    return;
+  }
+  link.href = `https://t.me/${TELEGRAM_BOT}?start=${token}`;
+  link.classList.remove('opacity-60', 'pointer-events-none');
+  link.addEventListener('click', () => {
+    status.textContent = 'Чекаю підтвердження з Telegram… Після «Поділитися номером» поверніться сюди.';
+  });
+  const user = await getUser();
+  const started = Date.now();
+  const timer = setInterval(async () => {
+    if (Date.now() - started > 30 * 60 * 1000) return clearInterval(timer);
+    if (document.visibilityState !== 'visible') return;
+    const { data } = await sb.from('profiles').select('phone_verified_at').eq('id', user.id).single();
+    if (data?.phone_verified_at) {
+      clearInterval(timer);
+      _profile = undefined;
+      toast('Номер підтверджено ✅');
+      onDone?.();
+    }
+  }, 3000);
 }
 
 export async function signIn() {

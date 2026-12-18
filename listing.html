@@ -16,13 +16,13 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn } from '/js/app.js';
+import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone } from '/js/app.js';
 
 const { user, profile } = await initLayout();
 const id = Number(param('id'));
 
 const { data: l, error } = await sb.from('listings')
-  .select('*, profiles(name,avatar_url,phone,created_at), categories(name,slug,icon)')
+  .select('*, profiles(name,avatar_url,created_at,phone_verified_at,show_phone), categories(name,slug,icon)')
   .eq('id', id).maybeSingle();
 
 if (error || !l) {
@@ -74,6 +74,7 @@ if (error || !l) {
         </div>
         <div>
           <div class="font-semibold">${esc(l.profiles?.name || 'Користувач')}</div>
+          ${l.profiles?.phone_verified_at ? '<div class="text-xs font-semibold text-emerald-700">✓ Номер підтверджено</div>' : ''}
           <div class="text-xs text-gray-500">на сайті з ${l.profiles ? new Date(l.profiles.created_at).toLocaleDateString('uk-UA', { month: 'long', year: 'numeric' }) : ''}</div>
         </div>
       </div>
@@ -111,7 +112,7 @@ if (error || !l) {
     };
   } else if (l.status === 'active') {
     A.innerHTML = btn('write', '💬 Написати продавцю', 'bg-emerald-600 hover:bg-emerald-700 text-white') +
-      (l.profiles?.phone ? btn('phone', '📞 Показати телефон', 'border hover:bg-gray-50') : '');
+      (l.profiles?.phone_verified_at && l.profiles?.show_phone ? btn('phone', '📞 Показати телефон', 'border hover:bg-gray-50') : '');
     $('#write').onclick = async () => {
       if (!user) return signIn();
       let { data: conv } = await sb.from('conversations').select('id').eq('listing_id', l.id).eq('buyer_id', user.id).maybeSingle();
@@ -122,9 +123,11 @@ if (error || !l) {
       }
       location.href = `/chats.html?c=${conv.id}`;
     };
-    $('#phone')?.addEventListener('click', (e) => {
-      const p = l.profiles.phone;
-      e.target.outerHTML = `<a href="tel:${esc(p.replace(/[^\d+]/g, ''))}" class="block text-center w-full font-bold py-3 rounded-xl border text-lg">${esc(p)}</a>`;
+    $('#phone')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      const { data: p } = await sb.rpc('get_listing_phone', { p_listing_id: l.id });
+      if (!p) { b.disabled = false; return toast('Продавець приховав номер — напишіть йому в чат', 'error'); }
+      b.outerHTML = `<a href="tel:${esc(p.replace(/[^\d+]/g, ''))}" class="block text-center w-full font-bold py-3 rounded-xl border text-lg">${esc(formatPhone(p))}</a>`;
     });
   }
 
