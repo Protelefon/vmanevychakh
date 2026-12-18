@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title></title>
+  <meta name="description" content="Оголошення Маневич і району: купуй і продавай поруч.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#047857">
+  <link rel="icon" href="/icons/icon.svg">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="bg-gray-50 text-gray-900 pb-20 md:pb-0">
+<main class="max-w-6xl mx-auto px-4 py-5">
+
+  <form id="searchForm" class="bg-emerald-700 rounded-2xl p-4 md:p-6 text-white">
+    <h1 class="text-lg md:text-2xl font-bold">Купуй і продавай у Маневичах та районі</h1>
+    <div class="mt-3 flex gap-2">
+      <input id="q" type="search" placeholder="Що шукаєш? Напр.: велосипед, iPhone, дрова"
+             class="flex-1 min-w-0 rounded-xl px-4 py-3 text-gray-900 outline-none">
+      <button class="bg-gray-900 hover:bg-black rounded-xl px-5 font-semibold">Знайти</button>
+    </div>
+    <div class="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-gray-900">
+      <select id="loc" class="rounded-xl px-3 py-2"><option value="">Усі населені пункти</option></select>
+      <select id="sort" class="rounded-xl px-3 py-2">
+        <option value="new">Спочатку нові</option>
+        <option value="cheap">Спочатку дешеві</option>
+        <option value="expensive">Спочатку дорогі</option>
+      </select>
+      <input id="pmin" type="number" min="0" placeholder="Ціна від" class="rounded-xl px-3 py-2">
+      <input id="pmax" type="number" min="0" placeholder="Ціна до" class="rounded-xl px-3 py-2">
+    </div>
+  </form>
+
+  <div id="cats" class="mt-4 flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+
+  <div class="mt-4 flex items-baseline justify-between">
+    <h2 id="feedTitle" class="text-lg font-bold">Свіжі оголошення</h2>
+  </div>
+  <div id="grid" class="mt-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3"></div>
+  <div id="empty" class="hidden text-center text-gray-500 py-16">Нічого не знайдено. Спробуй змінити пошук.</div>
+  <div class="text-center mt-6">
+    <button id="more" class="hidden px-6 py-3 rounded-xl bg-white border font-semibold hover:bg-gray-50">Показати ще</button>
+  </div>
+</main>
+
+<script type="module">
+import { sb, $, esc, param, initLayout, listingCard, getCategories, getLocalities, configured } from '/js/app.js';
+import { PAGE_SIZE } from '/js/config.js';
+
+await initLayout('home');
+
+const state = {
+  q: param('q') || '', cat: param('cat') || '', loc: param('loc') || '',
+  sort: param('sort') || 'new', pmin: param('pmin') || '', pmax: param('pmax') || '',
+  page: 0,
+};
+$('#q').value = state.q; $('#sort').value = state.sort;
+$('#pmin').value = state.pmin; $('#pmax').value = state.pmax;
+
+if (!configured) { $('#empty').classList.remove('hidden'); $('#empty').textContent = 'Після підключення бази тут з’являться оголошення.'; }
+else {
+  const [cats, locs] = await Promise.all([getCategories(), getLocalities()]);
+  locs.forEach((l) => $('#loc').insertAdjacentHTML('beforeend', `<option>${esc(l.name)}</option>`));
+  $('#loc').value = state.loc;
+
+  const chip = (slug, label) => `<button data-cat="${esc(slug)}" class="shrink-0 px-3 py-2 rounded-full border text-sm whitespace-nowrap ${state.cat === slug ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white hover:bg-gray-100'}">${label}</button>`;
+  $('#cats').innerHTML = chip('', 'Усі') + cats.map((c) => chip(c.slug, `${c.icon || ''} ${esc(c.name)}`)).join('');
+  $('#cats').onclick = (e) => { const b = e.target.closest('[data-cat]'); if (b) { state.cat = b.dataset.cat; apply(); } };
+
+  const catBySlug = Object.fromEntries(cats.map((c) => [c.slug, c]));
+
+  async function load(reset) {
+    if (reset) { state.page = 0; $('#grid').innerHTML = ''; }
+    let query = sb.from('listings').select('id,title,price,locality,photos,created_at,status').eq('status', 'active');
+    const q = state.q.replace(/[,()%*\\]/g, ' ').trim();
+    if (q) query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
+    if (state.cat && catBySlug[state.cat]) query = query.eq('category_id', catBySlug[state.cat].id);
+    if (state.loc) query = query.eq('locality', state.loc);
+    if (state.pmin) query = query.gte('price', state.pmin);
+    if (state.pmax) query = query.lte('price', state.pmax);
+    if (state.sort === 'cheap') query = query.order('price', { ascending: true, nullsFirst: false });
+    else if (state.sort === 'expensive') query = query.order('price', { ascending: false, nullsFirst: false });
+    query = query.order('created_at', { ascending: false });
+    const from = state.page * PAGE_SIZE;
+    const { data, error } = await query.range(from, from + PAGE_SIZE - 1);
+    if (error) { console.error(error); return; }
+    $('#grid').insertAdjacentHTML('beforeend', data.map(listingCard).join(''));
+    $('#empty').classList.toggle('hidden', !(reset && data.length === 0));
+    $('#more').classList.toggle('hidden', data.length < PAGE_SIZE);
+    const title = state.q ? `Результати: «${esc(state.q)}»` : state.cat ? esc(catBySlug[state.cat]?.name || '') : 'Свіжі оголошення';
+    $('#feedTitle').innerHTML = title;
+  }
+
+  function apply() {
+    state.q = $('#q').value.trim(); state.loc = $('#loc').value; state.sort = $('#sort').value;
+    state.pmin = $('#pmin').value; state.pmax = $('#pmax').value;
+    const p = new URLSearchParams();
+    for (const k of ['q', 'cat', 'loc', 'sort', 'pmin', 'pmax']) if (state[k] && !(k === 'sort' && state[k] === 'new')) p.set(k, state[k]);
+    history.replaceState(null, '', p.toString() ? `?${p}` : '/');
+    document.querySelectorAll('[data-cat]').forEach((b) => {
+      const on = b.dataset.cat === state.cat;
+      b.className = `shrink-0 px-3 py-2 rounded-full border text-sm whitespace-nowrap ${on ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white hover:bg-gray-100'}`;
+    });
+    load(true);
+  }
+
+  $('#searchForm').onsubmit = (e) => { e.preventDefault(); apply(); };
+  ['loc', 'sort'].forEach((id) => $('#' + id).onchange = apply);
+  $('#more').onclick = () => { state.page++; load(false); };
+  load(true);
+}
+</script>
+</body>
+</html>

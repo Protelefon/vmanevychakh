@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Адмінка</title>
+  <meta name="robots" content="noindex">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="bg-gray-50 text-gray-900 pb-24 md:pb-0">
+<main class="max-w-5xl mx-auto px-4 py-5">
+  <h1 class="text-2xl font-bold">Адмінка</h1>
+  <div id="stats" class="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3"></div>
+  <h2 class="mt-6 text-lg font-bold">Скарги</h2>
+  <div id="reports" class="mt-3 space-y-3"></div>
+</main>
+
+<script type="module">
+import { sb, $, esc, initLayout, requireUser, timeAgo, photoUrl, toast } from '/js/app.js';
+
+const { profile } = await initLayout();
+await requireUser();
+if (!profile?.is_admin) { $('main').innerHTML = '<p class="text-center py-16">Доступ лише для адміністратора.</p>'; throw new Error('no'); }
+
+const count = async (table, f) => {
+  let q = sb.from(table).select('*', { count: 'exact', head: true });
+  if (f) q = f(q);
+  return (await q).count ?? 0;
+};
+const [users, active, today, open] = await Promise.all([
+  count('profiles'),
+  count('listings', (q) => q.eq('status', 'active')),
+  count('listings', (q) => q.gte('created_at', new Date(new Date().setHours(0, 0, 0, 0)).toISOString())),
+  count('reports', (q) => q.eq('resolved', false)),
+]);
+$('#stats').innerHTML = [['Користувачів', users], ['Активних оголошень', active], ['Нових сьогодні', today], ['Відкритих скарг', open]]
+  .map(([t, n]) => `<div class="bg-white rounded-2xl shadow-sm p-4"><div class="text-2xl font-extrabold">${n}</div><div class="text-sm text-gray-500">${t}</div></div>`).join('');
+
+async function loadReports() {
+  const { data } = await sb.from('reports')
+    .select('id, reason, created_at, listing_id, listings(id,title,photos,status,user_id, profiles(name,is_banned)), reporter:profiles!reports_reporter_id_fkey(name)')
+    .eq('resolved', false).order('created_at', { ascending: false });
+  if (!data?.length) { $('#reports').innerHTML = '<p class="text-gray-500">Немає відкритих скарг 🎉</p>'; return; }
+  $('#reports').innerHTML = data.map((r) => `
+    <div class="bg-white rounded-2xl shadow-sm p-4 flex gap-3">
+      <img src="${esc(photoUrl(r.listings?.photos?.[0]))}" class="w-16 h-16 rounded-xl object-cover bg-gray-100 shrink-0" alt="">
+      <div class="flex-1 min-w-0">
+        <a href="/listing.html?id=${r.listing_id}" target="_blank" class="font-semibold hover:underline">${esc(r.listings?.title || 'Видалене')}</a>
+        <span class="text-xs text-gray-500">(${esc(r.listings?.status || '')}) · автор: ${esc(r.listings?.profiles?.name || '')}${r.listings?.profiles?.is_banned ? ' · ЗАБАНЕНИЙ' : ''}</span>
+        <div class="mt-1 text-sm">«${esc(r.reason)}»</div>
+        <div class="text-xs text-gray-500">від ${esc(r.reporter?.name || '')} · ${esc(timeAgo(r.created_at))}</div>
+        <div class="mt-2 flex flex-wrap gap-2 text-sm">
+          <button data-act="block" data-r="${r.id}" data-l="${r.listing_id}" class="px-3 py-1 rounded-lg bg-red-600 text-white">Заблокувати оголошення</button>
+          <button data-act="ban" data-r="${r.id}" data-u="${r.listings?.user_id || ''}" data-l="${r.listing_id}" class="px-3 py-1 rounded-lg bg-gray-900 text-white">Забанити автора</button>
+          <button data-act="ok" data-r="${r.id}" class="px-3 py-1 rounded-lg border">Все гаразд, закрити</button>
+        </div>
+      </div>
+    </div>`).join('');
+}
+
+$('#reports').onclick = async (e) => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const { act, r, l, u } = b.dataset;
+  if (act === 'ban') {
+    if (!u || !confirm('Забанити автора? Він більше не зможе подавати оголошення і писати.')) return;
+    await sb.from('profiles').update({ is_banned: true }).eq('id', u);
+    await sb.from('listings').update({ status: 'blocked' }).eq('user_id', u).eq('status', 'active');
+  }
+  if (act === 'block') await sb.from('listings').update({ status: 'blocked' }).eq('id', l);
+  await sb.from('reports').update({ resolved: true }).eq(act === 'ok' ? 'id' : 'listing_id', act === 'ok' ? r : l);
+  toast('Готово');
+  loadReports();
+};
+loadReports();
+</script>
+</body>
+</html>

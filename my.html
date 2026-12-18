@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Мої оголошення</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#047857">
+  <link rel="icon" href="/icons/icon.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="bg-gray-50 text-gray-900 pb-24 md:pb-0">
+<main class="max-w-5xl mx-auto px-4 py-5">
+  <details id="profileBox" class="bg-white rounded-2xl shadow-sm p-5">
+    <summary class="cursor-pointer font-bold flex items-center gap-3">
+      <span id="avatar" class="w-10 h-10 rounded-full overflow-hidden bg-gray-200 grid place-items-center">👤</span>
+      <span><span id="pname"></span><span class="block text-xs font-normal text-gray-500">Мій профіль — натисни, щоб змінити</span></span>
+    </summary>
+    <form id="profileForm" class="mt-4 grid md:grid-cols-3 gap-3">
+      <label class="block text-sm"><span class="font-semibold">Ім'я</span>
+        <input id="name" maxlength="60" required class="mt-1 w-full border rounded-xl px-3 py-2"></label>
+      <label class="block text-sm"><span class="font-semibold">Телефон (необов'язково)</span>
+        <input id="phone" type="tel" maxlength="20" placeholder="+380…" class="mt-1 w-full border rounded-xl px-3 py-2">
+        <span class="text-xs text-gray-500">Якщо вкажеш — покупці побачать кнопку «Показати телефон».</span></label>
+      <label class="block text-sm"><span class="font-semibold">Мій населений пункт</span>
+        <select id="locality" class="mt-1 w-full border rounded-xl px-3 py-2 bg-white"></select></label>
+      <div class="md:col-span-3 flex gap-2">
+        <button class="bg-gray-900 text-white font-semibold px-5 py-2 rounded-xl">Зберегти</button>
+        <button type="button" id="logout" class="px-5 py-2 rounded-xl border">Вийти</button>
+      </div>
+    </form>
+  </details>
+
+  <div class="mt-5 flex items-center justify-between gap-3">
+    <h1 class="text-2xl font-bold">Мої оголошення</h1>
+    <a href="/new.html" class="bg-emerald-600 text-white font-semibold px-4 py-2 rounded-xl whitespace-nowrap">+ Нове</a>
+  </div>
+  <div id="tabs" class="mt-3 flex gap-2 overflow-x-auto no-scrollbar"></div>
+  <div id="grid" class="mt-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3"></div>
+  <div id="empty" class="hidden text-center text-gray-500 py-16"></div>
+</main>
+
+<script type="module">
+import { sb, $, esc, initLayout, requireUser, getProfile, getLocalities, listingCard, toast, signOut } from '/js/app.js';
+
+await initLayout('my');
+const user = await requireUser();
+const [profile, locs] = await Promise.all([getProfile(), getLocalities()]);
+
+locs.forEach((l) => $('#locality').insertAdjacentHTML('beforeend', `<option>${esc(l.name)}</option>`));
+$('#pname').textContent = profile?.name || 'Користувач';
+if (profile?.avatar_url) $('#avatar').innerHTML = `<img src="${esc(profile.avatar_url)}" class="w-full h-full object-cover" referrerpolicy="no-referrer">`;
+$('#name').value = profile?.name || '';
+$('#phone').value = profile?.phone || '';
+$('#locality').value = profile?.locality || 'Маневичі';
+if (!profile?.phone) $('#profileBox').open = false;
+
+$('#profileForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const { error } = await sb.from('profiles').update({
+    name: $('#name').value.trim(),
+    phone: $('#phone').value.trim() || null,
+    locality: $('#locality').value,
+  }).eq('id', user.id);
+  if (error) return toast('Не вдалося зберегти', 'error');
+  $('#pname').textContent = $('#name').value.trim();
+  toast('Профіль збережено');
+};
+$('#logout').onclick = signOut;
+
+const { data: all = [] } = await sb.from('listings')
+  .select('id,title,price,locality,photos,created_at,status,views')
+  .eq('user_id', user.id).order('created_at', { ascending: false });
+
+const tabs = [
+  ['active', 'Активні'], ['sold', 'Продані'], ['hidden', 'Приховані'], ['blocked', 'Заблоковані'],
+];
+let current = 'active';
+function render() {
+  $('#tabs').innerHTML = tabs.map(([k, label]) => {
+    const n = all.filter((l) => l.status === k).length;
+    if (k === 'blocked' && !n) return '';
+    return `<button data-tab="${k}" class="shrink-0 px-4 py-2 rounded-full text-sm border ${current === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white'}">${label} · ${n}</button>`;
+  }).join('');
+  const list = all.filter((l) => l.status === current);
+  $('#grid').innerHTML = list.map((l) => listingCard(l).replace('</a>', `<div class="px-3 pb-3 -mt-1 text-xs text-gray-500">👁 ${l.views}</div></a>`)).join('');
+  $('#empty').classList.toggle('hidden', list.length > 0);
+  $('#empty').innerHTML = current === 'active'
+    ? 'У тебе ще немає активних оголошень. <a href="/new.html" class="text-emerald-700 underline">Подати перше</a>'
+    : 'Тут порожньо.';
+}
+$('#tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { current = b.dataset.tab; render(); } };
+render();
+</script>
+</body>
+</html>

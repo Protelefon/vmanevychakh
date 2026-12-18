@@ -1,0 +1,8 @@
+/* Невеликі доповнення до Tailwind */
+html { -webkit-tap-highlight-color: transparent; }
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+/* Висота вікна чату: екран мінус шапка */
+.chat-h { height: calc(100dvh - 3.5rem); }
+@media (min-width: 768px) { .chat-h { height: calc(100dvh - 3.5rem - 2.5rem); } }

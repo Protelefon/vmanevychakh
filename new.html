@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Подати оголошення</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#047857">
+  <link rel="icon" href="/icons/icon.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="bg-gray-50 text-gray-900 pb-24 md:pb-0">
+<main class="max-w-2xl mx-auto px-4 py-5">
+  <h1 id="pageTitle" class="text-2xl font-bold">Подати оголошення</h1>
+
+  <form id="form" class="mt-4 space-y-4">
+    <section class="bg-white rounded-2xl shadow-sm p-5">
+      <div class="flex items-baseline justify-between">
+        <h2 class="font-bold">Фото</h2><span id="photoCount" class="text-sm text-gray-500"></span>
+      </div>
+      <p class="text-sm text-gray-500">Перше фото — головне. Можна додати до <span id="maxP"></span> фото.</p>
+      <div id="photos" class="mt-3 grid grid-cols-3 sm:grid-cols-4 gap-2"></div>
+      <input id="fileInput" type="file" accept="image/*" multiple class="hidden">
+    </section>
+
+    <section class="bg-white rounded-2xl shadow-sm p-5 space-y-4">
+      <label class="block">
+        <span class="font-semibold">Назва *</span>
+        <input id="title" required minlength="3" maxlength="100" placeholder="Напр.: Велосипед Ardis, 26 дюймів"
+               class="mt-1 w-full border rounded-xl px-3 py-3">
+      </label>
+      <label class="block">
+        <span class="font-semibold">Категорія *</span>
+        <select id="category" required class="mt-1 w-full border rounded-xl px-3 py-3 bg-white"><option value="">Обери категорію</option></select>
+      </label>
+      <div>
+        <span class="font-semibold">Ціна</span>
+        <div class="mt-1 flex gap-2 items-center">
+          <input id="price" type="number" min="0" step="1" placeholder="0" class="flex-1 min-w-0 border rounded-xl px-3 py-3">
+          <span class="text-gray-600">грн</span>
+        </div>
+        <div class="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          <label class="flex items-center gap-2"><input id="free" type="checkbox"> Віддам безкоштовно</label>
+          <label class="flex items-center gap-2"><input id="contract" type="checkbox"> Ціна договірна</label>
+          <label class="flex items-center gap-2"><input id="negotiable" type="checkbox"> Можливий торг</label>
+        </div>
+      </div>
+      <div>
+        <span class="font-semibold">Стан</span>
+        <div class="mt-1 flex gap-4 text-sm">
+          <label class="flex items-center gap-2"><input type="radio" name="condition" value="used"> Вживаний</label>
+          <label class="flex items-center gap-2"><input type="radio" name="condition" value="new"> Новий</label>
+          <label class="flex items-center gap-2"><input type="radio" name="condition" value="" checked> Не важливо</label>
+        </div>
+      </div>
+      <label class="block">
+        <span class="font-semibold">Населений пункт *</span>
+        <select id="locality" required class="mt-1 w-full border rounded-xl px-3 py-3 bg-white"></select>
+      </label>
+      <label class="block">
+        <span class="font-semibold">Опис</span>
+        <textarea id="description" rows="6" maxlength="5000" placeholder="Стан, комплектація, причина продажу, як забрати…"
+                  class="mt-1 w-full border rounded-xl px-3 py-3"></textarea>
+      </label>
+    </section>
+
+    <button id="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold py-4 rounded-xl text-lg">Опублікувати</button>
+  </form>
+</main>
+
+<script type="module">
+import { sb, $, esc, param, initLayout, requireUser, getCategories, getLocalities, getProfile, photoUrl, compressImage, toast } from '/js/app.js';
+import { MAX_PHOTOS } from '/js/config.js';
+
+await initLayout('new');
+const user = await requireUser();
+const editId = Number(param('id')) || null;
+$('#maxP').textContent = MAX_PHOTOS;
+
+const [cats, locs, profile] = await Promise.all([getCategories(), getLocalities(), getProfile()]);
+cats.forEach((c) => $('#category').insertAdjacentHTML('beforeend', `<option value="${c.id}">${c.icon || ''} ${esc(c.name)}</option>`));
+locs.forEach((l) => $('#locality').insertAdjacentHTML('beforeend', `<option>${esc(l.name)}</option>`));
+$('#locality').value = profile?.locality || 'Маневичі';
+
+// photos: [{ path } для вже завантажених, { file, preview } для нових]
+let photos = [];
+let originalPaths = [];
+
+if (editId) {
+  const { data: l } = await sb.from('listings').select('*').eq('id', editId).eq('user_id', user.id).maybeSingle();
+  if (!l) { $('main').innerHTML = '<p class="text-center py-16">Оголошення не знайдено.</p>'; throw new Error('nf'); }
+  $('#pageTitle').textContent = 'Редагувати оголошення';
+  $('#submit').textContent = 'Зберегти зміни';
+  $('#title').value = l.title;
+  $('#category').value = l.category_id || '';
+  $('#description').value = l.description || '';
+  $('#locality').value = l.locality;
+  $('#negotiable').checked = l.is_negotiable;
+  if (l.price === null) $('#contract').checked = true;
+  else if (Number(l.price) === 0) $('#free').checked = true;
+  else $('#price').value = Number(l.price);
+  document.querySelector(`input[name=condition][value="${l.condition || ''}"]`).checked = true;
+  photos = l.photos.map((path) => ({ path }));
+  originalPaths = [...l.photos];
+}
+
+function syncPrice() {
+  const off = $('#free').checked || $('#contract').checked;
+  $('#price').disabled = off;
+  if (off) $('#price').value = '';
+}
+$('#free').onchange = () => { if ($('#free').checked) $('#contract').checked = false; syncPrice(); };
+$('#contract').onchange = () => { if ($('#contract').checked) $('#free').checked = false; syncPrice(); };
+syncPrice();
+
+function renderPhotos() {
+  $('#photoCount').textContent = `${photos.length}/${MAX_PHOTOS}`;
+  $('#photos').innerHTML = photos.map((p, i) => `
+    <div class="relative aspect-square rounded-xl overflow-hidden bg-gray-100 ${i === 0 ? 'ring-2 ring-emerald-600' : ''}">
+      <img src="${esc(p.preview || photoUrl(p.path))}" class="w-full h-full object-cover" alt="">
+      <button type="button" data-del="${i}" class="absolute top-1 right-1 w-7 h-7 rounded-full bg-black/60 text-white text-sm">✕</button>
+      ${i > 0 ? `<button type="button" data-main="${i}" class="absolute bottom-1 left-1 right-1 text-[11px] bg-black/60 text-white rounded-lg py-1">Зробити головним</button>` : '<span class="absolute bottom-1 left-1 text-[11px] bg-emerald-600 text-white rounded-lg px-2 py-0.5">Головне</span>'}
+    </div>`).join('') +
+    (photos.length < MAX_PHOTOS ? `<button type="button" id="addPhoto" class="aspect-square rounded-xl border-2 border-dashed border-gray-300 text-gray-500 hover:border-emerald-600 hover:text-emerald-700 flex flex-col items-center justify-center"><span class="text-3xl">📷</span><span class="text-xs mt-1">Додати</span></button>` : '');
+  $('#addPhoto')?.addEventListener('click', () => $('#fileInput').click());
+}
+$('#photos').onclick = (e) => {
+  const d = e.target.closest('[data-del]'); const m = e.target.closest('[data-main]');
+  if (d) photos.splice(Number(d.dataset.del), 1);
+  if (m) photos.unshift(...photos.splice(Number(m.dataset.main), 1));
+  if (d || m) renderPhotos();
+};
+$('#fileInput').onchange = (e) => {
+  for (const file of [...e.target.files].slice(0, MAX_PHOTOS - photos.length)) {
+    photos.push({ file, preview: URL.createObjectURL(file) });
+  }
+  e.target.value = '';
+  renderPhotos();
+};
+renderPhotos();
+
+$('#form').onsubmit = async (e) => {
+  e.preventDefault();
+  const price = $('#free').checked ? 0 : $('#contract').checked ? null : ($('#price').value === '' ? null : Number($('#price').value));
+  const btn = $('#submit'); btn.disabled = true; btn.textContent = 'Зберігаю…';
+  try {
+    const paths = [];
+    for (const [i, p] of photos.entries()) {
+      if (p.path) { paths.push(p.path); continue; }
+      btn.textContent = `Завантажую фото ${i + 1}/${photos.length}…`;
+      const blob = await compressImage(p.file);
+      const path = `${user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const { error } = await sb.storage.from('listing-photos').upload(path, blob, { contentType: 'image/jpeg' });
+      if (error) throw error;
+      paths.push(path);
+    }
+    const row = {
+      title: $('#title').value.trim(),
+      category_id: Number($('#category').value),
+      price,
+      is_negotiable: $('#negotiable').checked,
+      condition: document.querySelector('input[name=condition]:checked').value || null,
+      locality: $('#locality').value,
+      description: $('#description').value.trim() || null,
+      photos: paths,
+    };
+    let id = editId;
+    if (editId) {
+      const { error } = await sb.from('listings').update(row).eq('id', editId);
+      if (error) throw error;
+      const removed = originalPaths.filter((p) => !paths.includes(p));
+      if (removed.length) await sb.storage.from('listing-photos').remove(removed);
+    } else {
+      const { data, error } = await sb.from('listings').insert({ ...row, user_id: user.id }).select('id').single();
+      if (error) throw error;
+      id = data.id;
+    }
+    location.href = `/listing.html?id=${id}`;
+  } catch (err) {
+    console.error(err);
+    toast('Помилка: ' + (err.message || 'не вдалося зберегти'), 'error');
+    btn.disabled = false; btn.textContent = editId ? 'Зберегти зміни' : 'Опублікувати';
+  }
+};
+</script>
+</body>
+</html>

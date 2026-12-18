@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Чати</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#047857">
+  <link rel="icon" href="/icons/icon.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="bg-gray-50 text-gray-900">
+<main class="max-w-6xl mx-auto md:px-4 md:py-5">
+  <div class="md:grid md:grid-cols-[340px_1fr] md:gap-4 chat-h">
+    <section id="listPane" class="bg-white md:rounded-2xl md:shadow-sm overflow-y-auto h-full pb-20 md:pb-0">
+      <h1 class="text-xl font-bold p-4 border-b">Чати</h1>
+      <div id="convList"></div>
+    </section>
+    <section id="chatPane" class="hidden md:flex bg-white md:rounded-2xl md:shadow-sm flex-col h-full overflow-hidden">
+      <div id="chatEmpty" class="m-auto text-gray-500 p-8 text-center">Обери розмову зліва</div>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+import { sb, $, esc, param, initLayout, requireUser, photoUrl, formatPrice, timeAgo, refreshUnread, toast } from '/js/app.js';
+
+await initLayout('chats');
+const user = await requireUser();
+const mobile = () => window.matchMedia('(max-width: 767px)').matches;
+
+let convs = [];
+let unreadBy = {};
+let openId = null;
+
+async function loadList() {
+  const [{ data }, { data: unread }] = await Promise.all([
+    sb.from('conversations').select(`
+        id, listing_id, buyer_id, seller_id, last_message, last_message_at,
+        listings(id,title,price,photos,status),
+        buyer:profiles!conversations_buyer_id_fkey(name,avatar_url),
+        seller:profiles!conversations_seller_id_fkey(name,avatar_url)`)
+      .order('last_message_at', { ascending: false }),
+    sb.from('messages').select('conversation_id').is('read_at', null).neq('sender_id', user.id),
+  ]);
+  convs = data || [];
+  unreadBy = {};
+  (unread || []).forEach((m) => unreadBy[m.conversation_id] = (unreadBy[m.conversation_id] || 0) + 1);
+  renderList();
+}
+
+const other = (c) => (c.buyer_id === user.id ? c.seller : c.buyer) || { name: 'Користувач' };
+
+function renderList() {
+  if (!convs.length) {
+    $('#convList').innerHTML = '<p class="p-6 text-center text-gray-500">Поки немає розмов. Знайди потрібне оголошення і натисни «Написати продавцю».</p>';
+    return;
+  }
+  $('#convList').innerHTML = convs.map((c) => {
+    const o = other(c); const n = unreadBy[c.id] || 0;
+    return `
+    <button data-c="${c.id}" class="w-full text-left flex gap-3 p-3 border-b hover:bg-gray-50 ${openId === c.id ? 'bg-emerald-50' : ''}">
+      <img src="${esc(photoUrl(c.listings?.photos?.[0]))}" class="w-14 h-14 rounded-xl object-cover bg-gray-100 shrink-0" alt="">
+      <div class="min-w-0 flex-1">
+        <div class="flex justify-between gap-2">
+          <span class="font-semibold truncate">${esc(o.name)}</span>
+          <span class="text-[11px] text-gray-400 whitespace-nowrap">${esc(timeAgo(c.last_message_at))}</span>
+        </div>
+        <div class="text-xs text-gray-500 truncate">${esc(c.listings?.title || 'Оголошення видалено')}</div>
+        <div class="flex justify-between gap-2">
+          <span class="text-sm truncate ${n ? 'font-semibold text-gray-900' : 'text-gray-600'}">${esc(c.last_message || 'Нова розмова')}</span>
+          ${n ? `<span class="bg-emerald-600 text-white text-[11px] font-bold rounded-full min-w-[20px] h-5 px-1 grid place-items-center">${n}</span>` : ''}
+        </div>
+      </div>
+    </button>`;
+  }).join('');
+}
+
+$('#convList').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) openChat(Number(b.dataset.c)); };
+
+async function openChat(id) {
+  const c = convs.find((x) => x.id === id);
+  if (!c) return;
+  openId = id;
+  history.replaceState(null, '', `?c=${id}`);
+  if (mobile()) { $('#listPane').classList.add('hidden'); document.querySelector('nav')?.classList.add('hidden'); }
+  $('#chatPane').classList.remove('hidden'); $('#chatPane').classList.add('flex');
+  const o = other(c); const l = c.listings;
+  $('#chatPane').innerHTML = `
+    <div class="flex items-center gap-3 p-3 border-b">
+      <button id="back" class="md:hidden text-2xl px-2">←</button>
+      <a href="/listing.html?id=${c.listing_id}" class="flex items-center gap-3 min-w-0 flex-1">
+        <img src="${esc(photoUrl(l?.photos?.[0]))}" class="w-11 h-11 rounded-lg object-cover bg-gray-100" alt="">
+        <div class="min-w-0">
+          <div class="font-semibold truncate">${esc(o.name)}</div>
+          <div class="text-xs text-gray-500 truncate">${esc(l?.title || '')} · ${l ? esc(formatPrice(l)) : ''}</div>
+        </div>
+      </a>
+    </div>
+    <div id="msgs" class="flex-1 overflow-y-auto p-4 space-y-2 bg-gray-50"></div>
+    <form id="send" class="p-3 border-t flex gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <textarea id="text" rows="1" maxlength="2000" placeholder="Повідомлення…" class="flex-1 resize-none border rounded-xl px-3 py-2 max-h-32"></textarea>
+      <button class="bg-emerald-600 text-white font-semibold px-4 rounded-xl">➤</button>
+    </form>`;
+  $('#back')?.addEventListener('click', closeChat);
+  renderList();
+
+  const { data: msgs } = await sb.from('messages').select('*').eq('conversation_id', id).order('created_at');
+  if (openId !== id) return;
+  $('#msgs').innerHTML = '';
+  (msgs || []).forEach(addMsg);
+  if (!msgs?.length) $('#msgs').innerHTML = `<p data-hint class="text-center text-sm text-gray-500 py-8">Привітайся і запитай про товар 🙂</p>`;
+  markRead(id);
+
+  const text = $('#text');
+  text.oninput = () => { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; };
+  text.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !mobile()) { e.preventDefault(); $('#send').requestSubmit(); } };
+  $('#send').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = text.value.trim();
+    if (!body) return;
+    text.value = ''; text.style.height = 'auto';
+    const { data, error } = await sb.from('messages').insert({ conversation_id: id, sender_id: user.id, body }).select().single();
+    if (error) { text.value = body; return toast('Не вдалося надіслати', 'error'); }
+    addMsg(data);
+    bump(id, body, data.created_at);
+  };
+  if (!mobile()) text.focus();
+}
+
+function closeChat() {
+  openId = null;
+  history.replaceState(null, '', '/chats.html');
+  $('#chatPane').classList.add('hidden'); $('#chatPane').classList.remove('flex');
+  $('#listPane').classList.remove('hidden');
+  document.querySelector('nav')?.classList.remove('hidden');
+  renderList();
+}
+
+function addMsg(m) {
+  const box = $('#msgs');
+  if (!box || box.querySelector(`[data-m="${m.id}"]`)) return;
+  box.querySelector('[data-hint]')?.remove();
+  const mine = m.sender_id === user.id;
+  const time = new Date(m.created_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+  box.insertAdjacentHTML('beforeend', `
+    <div data-m="${m.id}" class="flex ${mine ? 'justify-end' : 'justify-start'}">
+      <div class="max-w-[80%] rounded-2xl px-3 py-2 ${mine ? 'bg-emerald-600 text-white rounded-br-sm' : 'bg-white shadow-sm rounded-bl-sm'}">
+        <div class="whitespace-pre-line break-words">${esc(m.body)}</div>
+        <div class="text-[10px] mt-0.5 text-right ${mine ? 'text-emerald-100' : 'text-gray-400'}">${time}</div>
+      </div>
+    </div>`);
+  box.scrollTop = box.scrollHeight;
+}
+
+function bump(id, body, at) {
+  const c = convs.find((x) => x.id === id);
+  if (!c) return loadList();
+  c.last_message = body.slice(0, 120); c.last_message_at = at;
+  convs.sort((a, b) => new Date(b.last_message_at) - new Date(a.last_message_at));
+  renderList();
+}
+
+async function markRead(id) {
+  await sb.rpc('mark_read', { p_conversation_id: id });
+  delete unreadBy[id];
+  renderList();
+  refreshUnread();
+}
+
+// Нові повідомлення в реальному часі (правила бази пропускають лише мої розмови)
+sb.channel('my-messages')
+  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+    const m = payload.new;
+    if (m.sender_id === user.id) return;
+    if (m.conversation_id === openId) addMsg(m);
+    if (m.conversation_id === openId && document.visibilityState === 'visible') {
+      bump(m.conversation_id, m.body, m.created_at); markRead(openId);
+    } else {
+      unreadBy[m.conversation_id] = (unreadBy[m.conversation_id] || 0) + 1;
+      bump(m.conversation_id, m.body, m.created_at);
+      refreshUnread();
+    }
+  })
+  .subscribe();
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && openId) markRead(openId); });
+
+await loadList();
+const startId = Number(param('c'));
+if (startId) openChat(startId);
+</script>
+</body>
+</html>
