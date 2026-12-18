@@ -25,7 +25,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, requireUser, photoUrl, formatPrice, timeAgo, refreshUnread, toast, beep } from '/js/app.js';
+import { sb, $, esc, param, initLayout, requireUser, photoUrl, formatPrice, timeAgo, refreshUnread, toast, beep, getProfile, renderPhoneVerify } from '/js/app.js';
 
 await initLayout('chats');
 const user = await requireUser();
@@ -35,12 +35,12 @@ let convs = [];
 let unreadBy = {};
 let openId = null;
 
-// Хто ще не підключив Telegram — підказуємо, як не пропускати відповіді
-sb.rpc('my_settings').then(({ data: st }) => {
-  if (st && !st.telegram_connected) {
-    $('#tgHint').innerHTML = `<a href="/my.html" class="block m-3 p-3 rounded-xl bg-sky-50 text-sky-900 text-sm">🔔 <b>Не пропускайте відповіді.</b> Підтвердьте номер через Telegram — і сповіщення про нові повідомлення приходитимуть туди.</a>`;
-  }
-});
+// Писати можна лише з номером, підтвердженим через Telegram
+const verified = !!(await getProfile())?.phone_verified_at;
+if (!verified) {
+  $('#tgHint').innerHTML = '<div class="m-3"></div>';
+  renderPhoneVerify($('#tgHint').firstElementChild, () => location.reload(), 'chat');
+}
 
 async function loadList() {
   const [{ data }, { data: unread }] = await Promise.all([
@@ -112,6 +112,9 @@ async function openChat(id) {
       <button class="bg-emerald-600 text-white font-semibold px-4 rounded-xl">➤</button>
     </form>`;
   $('#back')?.addEventListener('click', closeChat);
+  if (!verified) {
+    $('#send').outerHTML = `<a href="/my.html" class="block m-3 p-3 rounded-xl bg-sky-50 text-sky-900 text-sm text-center">📱 Щоб відповісти, підтвердіть номер через Telegram у розділі «Моє»</a>`;
+  }
   renderList();
 
   const { data: msgs } = await sb.from('messages').select('*').eq('conversation_id', id).order('created_at');
@@ -122,6 +125,7 @@ async function openChat(id) {
   markRead(id);
 
   const text = $('#text');
+  if (!text) return;
   text.oninput = () => { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; };
   text.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !mobile()) { e.preventDefault(); $('#send').requestSubmit(); } };
   $('#send').onsubmit = async (e) => {

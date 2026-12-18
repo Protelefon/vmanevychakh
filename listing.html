@@ -16,7 +16,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone, formatDate, daysLeft, listingErrorText, LISTING_DAYS } from '/js/app.js';
+import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone, renderPhoneVerify, formatDate, daysLeft, listingErrorText, LISTING_DAYS } from '/js/app.js';
 
 const { user, profile } = await initLayout();
 const id = Number(param('id'));
@@ -122,6 +122,14 @@ if (error || !l) {
       (l.profiles?.phone_verified_at && l.profiles?.show_phone ? btn('phone', '📞 Показати телефон', 'border hover:bg-gray-50') : '');
     $('#write').onclick = async () => {
       if (!user) return signIn();
+      // Писати можна лише з номером, підтвердженим через Telegram (щоб отримати сповіщення про відповідь)
+      if (!profile?.phone_verified_at) {
+        if (!$('#verifyBox')) {
+          A.insertAdjacentHTML('afterend', '<div id="verifyBox" class="mt-4"></div>');
+          await renderPhoneVerify($('#verifyBox'), () => location.reload(), 'chat');
+        }
+        return $('#verifyBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
       let { data: conv } = await sb.from('conversations').select('id').eq('listing_id', l.id).eq('buyer_id', user.id).maybeSingle();
       if (!conv) {
         const res = await sb.from('conversations').insert({ listing_id: l.id, buyer_id: user.id, seller_id: l.user_id }).select('id').single();

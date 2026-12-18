@@ -142,14 +142,17 @@ export function formatPhone(p) {
 }
 
 // Малює блок «Підтвердіть номер» у el; коли бот підтвердить номер — викликає onDone()
-export async function renderPhoneVerify(el, onDone) {
+export async function renderPhoneVerify(el, onDone, purpose = 'post') {
+  const why = purpose === 'chat'
+    ? 'Щоб писати продавцям, один раз підтвердіть номер через Telegram. Тоді відповідь продавця одразу прийде вам у Telegram, навіть коли сайт закритий.'
+    : 'Щоб подавати оголошення й отримувати в Telegram сповіщення про нові повідомлення, один раз підтвердіть свій номер.';
   el.innerHTML = `
     <div class="bg-white rounded-2xl shadow-sm p-5 border-2 border-sky-200">
       <div class="flex items-start gap-3">
         <div class="text-3xl leading-none">📱</div>
         <div>
           <h2 class="font-bold text-lg">Підтвердіть номер телефону</h2>
-          <p class="text-gray-600 text-sm mt-1">Щоб подавати оголошення й отримувати в Telegram сповіщення про нові повідомлення, один раз підтвердіть свій номер. Відкриється наш бот — натисніть у ньому «Поділитися номером». Це займе 10 секунд.</p>
+          <p class="text-gray-600 text-sm mt-1">${why} Відкриється наш бот — натисніть у ньому «Поділитися номером». Це займе 10 секунд.</p>
         </div>
       </div>
       <a data-tg-link target="_blank" rel="noopener" class="mt-4 flex items-center justify-center gap-2 w-full px-3 text-center bg-sky-500 hover:bg-sky-600 text-white font-semibold py-3 rounded-xl opacity-60 pointer-events-none">
