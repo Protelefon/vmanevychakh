@@ -2,7 +2,7 @@
 // • бібліотеки, стилі, іконки — з кешу одразу (cache-first), оновлюються у фоні
 // • сторінки й наш код — спершу мережа, але чекаємо не довше 2,5 с, далі беремо з кешу
 // • дані Supabase (інший домен) не кешуються
-const CACHE = 'vm-v3';
+const CACHE = 'vm-v4';
 const SHELL = ['/', '/index.html', '/listing.html', '/new.html', '/my.html', '/chats.html', '/business.html',
   '/css/style.css', '/css/tw.css', '/js/app.js', '/js/config.js', '/js/cities.js', '/js/vendor/supabase.js',
   '/icons/icon.svg', '/icons/placeholder.svg', '/manifest.webmanifest'];

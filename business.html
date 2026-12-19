@@ -19,7 +19,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, initLayout, requireUser, renderPhoneVerify, toast, timeAgo, CITY } from '/js/app.js';
+import { sb, $, esc, initLayout, requireUser, renderPhoneVerify, toast, timeAgo, listingCard, CITY } from '/js/app.js';
 
 await initLayout('my');
 const user = await requireUser();
@@ -76,11 +76,35 @@ async function render() {
           <div class="bg-gray-50 rounded-xl p-3"><div class="text-2xl font-extrabold">${fmt(s.active)}</div><div class="text-xs text-gray-600">📦 товарів на сайті</div></div>
         </div>
         ${s.is_active ? '' : '<div class="mt-3 text-sm bg-orange-50 text-orange-800 rounded-xl px-3 py-2">Магазин тимчасово не показується на сайті.</div>'}
+        ${s.synced
+          ? '<div class="mt-3 text-sm bg-gray-50 text-gray-600 rounded-xl px-3 py-2">🔄 Товари оновлюються автоматично з вашого сайту кожні 15 хв. Ціни, фото й описи змінюйте там.</div>'
+          : `<div class="mt-4 flex flex-wrap items-center gap-2">
+              <a href="/new.html?shop=${s.id}" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-semibold">➕ Додати товар</a>
+              <input data-q="${s.id}" placeholder="Пошук серед моїх товарів" class="flex-1 min-w-[180px] border rounded-xl px-3 py-2">
+            </div>
+            <p class="mt-2 text-xs text-gray-500">Натисніть на товар, щоб змінити фото, опис, ціну або позначити «Продано».</p>
+            <div data-items="${s.id}" class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3"></div>`}
       </div>`).join('')}
       <div class="mt-4 bg-sky-50 border border-sky-200 rounded-2xl p-4 text-sm text-sky-900">
         📊 <b>Детальні звіти приходять у Telegram-бот:</b> щопонеділка — за тиждень, 1-го числа — підсумок місяця:
         найпопулярніші товари, щодо чого дзвонили, скільки часу люди провели на ваших товарах і поради, що покращити.
       </div>`;
+    // Товари магазинів без автосинхронізації — власник керує ними тут
+    async function loadItems(shopId, q = '') {
+      const box = document.querySelector(`[data-items="${shopId}"]`);
+      if (!box) return;
+      let query = sb.from('listings').select('id,title,price,online_price,locality,photos,created_at,status,shop_id')
+        .eq('shop_id', shopId).in('status', ['active', 'hidden', 'sold', 'expired']).order('created_at', { ascending: false }).limit(60);
+      if (q) query = query.ilike('title', `%${q}%`);
+      const { data: items = [] } = await query;
+      box.innerHTML = (items || []).map((l) => `<div class="relative">${listingCard(l)}${l.status !== 'active'
+        ? `<span class="absolute top-2 left-2 bg-gray-900/80 text-white text-xs rounded-full px-2 py-0.5">${{ hidden: 'Приховано', sold: 'Продано', expired: 'Завершено' }[l.status] || l.status}</span>` : ''}</div>`).join('')
+        || '<p class="col-span-full text-sm text-gray-500">Товарів ще немає — натисніть «Додати товар» або надішліть нам список, і ми завантажимо все самі.</p>';
+    }
+    shops.filter((s) => !s.synced).forEach((s) => loadItems(s.id));
+    let qt;
+    document.querySelectorAll('[data-q]').forEach((inp) => inp.oninput = () => { clearTimeout(qt); qt = setTimeout(() => loadItems(Number(inp.dataset.q), inp.value.trim()), 300); });
+
     $('#days').value = String(days);
     $('#days').onchange = () => { localStorage.setItem('vm_biz_days', $('#days').value); render(); };
     return;

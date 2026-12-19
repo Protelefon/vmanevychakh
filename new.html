@@ -80,6 +80,14 @@ import { MAX_PHOTOS } from '/js/config.js';
 await initLayout('new');
 const user = await requireUser();
 const editId = Number(param('id')) || null;
+// Товар у свій магазин (з кабінету бізнесу): /new.html?shop=ID
+const shopId = !editId && Number(param('shop')) ? Number(param('shop')) : null;
+let shopOk = false;
+if (shopId) {
+  const { data } = await sb.rpc('can_add_to_shop', { p_shop: shopId });
+  shopOk = !!data;
+  if (shopOk) $('#form').insertAdjacentHTML('afterbegin', '<div class="mb-4 bg-emerald-50 text-emerald-800 rounded-xl px-4 py-3 text-sm font-semibold">🏪 Товар вашого магазину — не рахується в ліміт оголошень</div>');
+}
 
 // Без підтвердженого номера нове оголошення подати не можна
 if (!editId && !(await getProfile())?.phone_verified_at) {
@@ -92,7 +100,7 @@ $('#maxP').textContent = MAX_PHOTOS;
 if (!editId) $('#daysNote').textContent = `Оголошення показується ${LISTING_DAYS} днів. Потім його можна продовжити одним натиском.`;
 
 // Ліміт активних оголошень — попереджаємо одразу, а не після заповнення форми
-if (!editId) {
+if (!editId && !shopOk) {
   const { data: st } = await sb.rpc('my_settings');
   if (st && st.active_count >= st.max_active) {
     $('#form').classList.add('hidden');
@@ -202,7 +210,7 @@ $('#form').onsubmit = async (e) => {
       const removed = originalPaths.filter((p) => !paths.includes(p));
       if (removed.length) await sb.storage.from('listing-photos').remove(removed);
     } else {
-      const { data, error } = await sb.from('listings').insert({ ...row, user_id: user.id, city_id: CITY.id }).select('id').single();
+      const { data, error } = await sb.from('listings').insert({ ...row, user_id: user.id, city_id: CITY.id, ...(shopOk ? { shop_id: shopId } : {}) }).select('id').single();
       if (error) throw error;
       id = data.id;
     }
