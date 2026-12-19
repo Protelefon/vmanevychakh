@@ -67,6 +67,11 @@ if (error || !l) {
       <div class="bg-white rounded-2xl shadow-sm p-5">
         <h1 class="text-xl font-bold break-words">${esc(l.title)}</h1>
         <div class="mt-2 text-2xl font-extrabold text-emerald-700">${esc(formatPrice(l))}</div>
+        ${shop && l.online_price ? `
+        <div class="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-gray-700">
+          🛒 Дешевше при замовленні на сайті магазину: <b class="text-emerald-700 whitespace-nowrap">${esc(formatPrice({ price: l.online_price }))}</b>
+          ${l.external_url ? `<a href="${esc(l.external_url)}" target="_blank" rel="noopener" class="block mt-1 font-semibold text-emerald-700">Замовити на сайті →</a>` : ''}
+        </div>` : ''}
         <div class="mt-1 text-gray-600">📍 ${esc(l.locality)}</div>
         <div id="actions" class="mt-4 space-y-2"></div>
       </div>

@@ -94,7 +94,7 @@ else {
     if (!noFilters() || !shops.length) { box.innerHTML = ''; return; }
     const blocks = await Promise.all(shops.map(async (shop) => {
       const [{ data: items = [] }, { count }] = await Promise.all([
-        sb.from('listings').select('id,title,price,locality,photos,created_at,status,shop_id')
+        sb.from('listings').select('id,title,price,online_price,locality,photos,created_at,status,shop_id')
           .eq('status', 'active').eq('shop_id', shop.id).eq('category_id', catBySlug.phones?.id ?? -1)
           .order('price', { ascending: false, nullsFirst: false }).limit(12),
         sb.from('listings').select('id', { count: 'exact', head: true }).eq('status', 'active').eq('shop_id', shop.id),
@@ -145,7 +145,7 @@ else {
 
   async function load(reset) {
     if (reset) { state.page = 0; $('#grid').innerHTML = ''; }
-    let query = sb.from('listings').select('id,title,price,locality,photos,created_at,status,shop_id').eq('status', 'active');
+    let query = sb.from('listings').select('id,title,price,online_price,locality,photos,created_at,status,shop_id').eq('status', 'active');
     if (shopBySlug[state.shop]) query = query.eq('shop_id', shopBySlug[state.shop].id);
     else if (noFilters()) query = query.is('shop_id', null);
     const q = state.q.replace(/[,()%*\\]/g, ' ').trim();

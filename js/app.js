@@ -60,6 +60,7 @@ export function listingCard(l) {
     <div class="p-3">
       <div class="font-semibold text-gray-900 line-clamp-2 leading-snug">${esc(l.title)}</div>
       <div class="mt-1 text-lg font-bold text-emerald-700">${esc(formatPrice(l))}</div>
+      ${l.shop_id && l.online_price ? `<div class="text-xs text-gray-500">🛒 на сайті магазину <b class="text-emerald-700">${esc(formatPrice({ price: l.online_price }))}</b></div>` : ''}
       <div class="mt-1 text-xs text-gray-500">${l.shop_id ? '🏪 Магазин' : esc(timeAgo(l.created_at))} · ${esc(l.locality)}</div>
       ${l.status === 'sold' ? '<div class="mt-1 text-xs font-semibold text-orange-600">Продано</div>' : ''}
       ${l.status === 'expired' ? '<div class="mt-1 text-xs font-semibold text-gray-500">Термін показу завершився</div>' : ''}

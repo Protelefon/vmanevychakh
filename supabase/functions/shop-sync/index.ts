@@ -15,6 +15,7 @@ type Prod = {
   id: number; title: string; code?: string; category?: string; categoryId?: number;
   mainGroup?: { id: string }; brand?: string; price?: number; old_price?: number;
   residue?: number; image?: string; promo_text?: string;
+  storePrice?: number; retailPrice?: number;
 };
 
 // ---------- Категорії ----------
@@ -72,7 +73,6 @@ function condition(p: Prod): "new" | "used" {
 function describe(p: Prod, shop: any): string {
   const lines: string[] = [p.title];
   if (p.promo_text) lines.push("", `🔥 ${p.promo_text}`);
-  if (p.old_price && p.price && p.old_price > p.price) lines.push(`Стара ціна: ${Math.round(p.old_price)} грн`);
   lines.push("", `Стан: ${condition(p) === "used" ? "вживаний, перевірений магазином" : "новий"}`);
   if (p.brand) lines.push(`Бренд: ${p.brand}`);
   lines.push(`В наявності${p.residue && p.residue <= 3 ? `: ${p.residue} шт.` : ""}`);
@@ -118,7 +118,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
   const existing = new Map<string, any>();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb.from("listings")
-      .select("id, external_id, status, title, price, photos, category_id, subcategory, condition, description, stock, expires_at")
+      .select("id, external_id, status, title, price, online_price, external_url, photos, category_id, subcategory, condition, description, stock, expires_at")
       .eq("shop_id", shop.id).range(from, from + 999);
     if (error) throw error;
     data.forEach((l) => existing.set(l.external_id, l));
@@ -137,11 +137,17 @@ async function syncShop(shop: any, cats: Record<string, number>) {
   for (const p of products) {
     const ext = String(p.id);
     const slug = categorySlug(p);
+    // Основна ціна — магазинна; онлайн-ціна сайту — окремо, якщо вона нижча
+    const online = p.price && p.price > 0 ? Math.round(p.price) : null;
+    const storeRaw = p.retailPrice || p.storePrice;
+    const store = storeRaw && storeRaw > 0 ? Math.round(storeRaw) : online;
     const row = {
       user_id: shop.owner_id, shop_id: shop.id, external_id: ext,
       title: p.title.trim().slice(0, 100).padEnd(3, "."),
       description: describe(p, shop),
-      price: p.price && p.price > 0 ? Math.round(p.price) : null,
+      price: store,
+      online_price: online && store && online < store ? online : null,
+      external_url: p.code && shop.website ? `${shop.website.replace(/\/$/, "")}/product/${encodeURIComponent(p.code)}` : null,
       is_negotiable: false,
       condition: condition(p),
       category_id: cats[slug] ?? cats["other"],
@@ -157,6 +163,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
     if (old?.status === "blocked") continue; // модератор заблокував — не чіпаємо
     if (!old) { added++; rows.push(row); continue; }
     const same = old.status === "active" && old.title === row.title && Number(old.price ?? -1) === (row.price ?? -1) &&
+      Number(old.online_price ?? -1) === (row.online_price ?? -1) && old.external_url === row.external_url &&
       old.category_id === row.category_id && old.subcategory === row.subcategory && old.condition === row.condition && old.description === row.description &&
       old.stock === row.stock && JSON.stringify(old.photos) === JSON.stringify(row.photos) &&
       new Date(old.expires_at).getTime() > refreshBefore;
