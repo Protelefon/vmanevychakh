@@ -22,7 +22,7 @@ const { user, profile } = await initLayout();
 const id = Number(param('id'));
 
 const { data: l, error } = await sb.from('listings')
-  .select('*, profiles(name,avatar_url,created_at,phone_verified_at,show_phone), categories(name,slug,icon)')
+  .select('*, profiles(name,avatar_url,created_at,phone_verified_at,show_phone), categories(name,slug,icon), shops(name,slug,address,phone,hours)')
   .eq('id', id).maybeSingle();
 
 if (error || !l) {
@@ -31,8 +31,10 @@ if (error || !l) {
   document.title = `${l.title} — ВМаневичах`;
   sb.rpc('increment_views', { p_listing_id: id });
   const isOwner = user && user.id === l.user_id;
+  const shop = l.shop_id ? l.shops : null;
+  const telHref = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
   const photos = l.photos?.length ? l.photos : [null];
-  const statusNote = { sold: 'Продано', hidden: 'Приховано (бачиш лише ти)', blocked: 'Заблоковано модератором', expired: 'Термін показу завершився — оголошення бачиш лише ти. Натисни «Продовжити», щоб повернути його на сайт.' }[l.status];
+  const statusNote = shop && l.status !== 'active' && l.status !== 'blocked' ? 'Цього товару зараз немає в наявності' : { sold: 'Продано', hidden: 'Приховано (бачиш лише ти)', blocked: 'Заблоковано модератором', expired: 'Термін показу завершився — оголошення бачиш лише ти. Натисни «Продовжити», щоб повернути його на сайт.' }[l.status];
 
   $('#box').className = '';
   $('#box').innerHTML = `
@@ -68,6 +70,21 @@ if (error || !l) {
         <div class="mt-1 text-gray-600">📍 ${esc(l.locality)}</div>
         <div id="actions" class="mt-4 space-y-2"></div>
       </div>
+      ${shop ? `
+      <div class="bg-white rounded-2xl shadow-sm p-5">
+        <div class="flex items-center gap-3">
+          <div class="w-12 h-12 rounded-full bg-emerald-50 grid place-items-center text-2xl shrink-0">🏪</div>
+          <div>
+            <div class="font-semibold">${esc(shop.name)}</div>
+            <div class="text-xs font-semibold text-emerald-700">Магазин · товар у наявності</div>
+          </div>
+        </div>
+        <div class="mt-3 text-sm text-gray-700 space-y-1">
+          ${shop.address ? `<div>📍 ${esc(shop.address)}</div>` : ''}
+          ${shop.hours ? `<div>🕘 ${esc(shop.hours)}</div>` : ''}
+        </div>
+        <a href="/?shop=${esc(shop.slug)}" class="mt-3 inline-block text-sm font-semibold text-emerald-700">Усі товари магазину →</a>
+      </div>` : `
       <div class="bg-white rounded-2xl shadow-sm p-5 flex items-center gap-3">
         <div class="w-12 h-12 rounded-full overflow-hidden bg-gray-200 grid place-items-center shrink-0">
           ${l.profiles?.avatar_url ? `<img src="${esc(l.profiles.avatar_url)}" class="w-full h-full object-cover" referrerpolicy="no-referrer">` : '👤'}
@@ -77,7 +94,7 @@ if (error || !l) {
           ${l.profiles?.phone_verified_at ? '<div class="text-xs font-semibold text-emerald-700">✓ Номер підтверджено</div>' : ''}
           <div class="text-xs text-gray-500">на сайті з ${l.profiles ? new Date(l.profiles.created_at).toLocaleDateString('uk-UA', { month: 'long', year: 'numeric' }) : ''}</div>
         </div>
-      </div>
+      </div>`}
       ${!isOwner ? '<button id="report" class="w-full text-sm text-gray-500 hover:text-red-600">⚠️ Поскаржитися на оголошення</button>' : ''}
     </aside>
   </div>`;
@@ -89,7 +106,9 @@ if (error || !l) {
   const btn = (id, text, cls) => `<button id="${id}" class="w-full font-semibold py-3 rounded-xl ${cls}">${text}</button>`;
   const A = $('#actions');
 
-  if (isOwner) {
+  if (shop && isOwner) {
+    A.innerHTML = '<div class="text-sm text-gray-600 bg-gray-50 rounded-xl p-3">🔄 Товар вашого магазину. Назва, ціна, фото й наявність оновлюються автоматично кожні 15 хв із сайту магазину — змінюйте їх там.</div>';
+  } else if (isOwner) {
     A.innerHTML =
       (l.status !== 'blocked' ? `<a href="/new.html?id=${l.id}" class="block text-center w-full font-semibold py-3 rounded-xl bg-gray-900 text-white">✏️ Редагувати</a>` : '') +
       (l.status === 'active' ? `<div class="text-sm ${daysLeft(l) <= 7 ? 'text-orange-600 font-semibold' : 'text-gray-500'}">Показується до ${formatDate(l.expires_at)}</div>` : '') +
@@ -118,8 +137,9 @@ if (error || !l) {
       location.href = '/my.html';
     };
   } else if (l.status === 'active') {
-    A.innerHTML = btn('write', '💬 Написати продавцю', 'bg-emerald-600 hover:bg-emerald-700 text-white') +
-      (l.profiles?.phone_verified_at && l.profiles?.show_phone ? btn('phone', '📞 Показати телефон', 'border hover:bg-gray-50') : '');
+    A.innerHTML = btn('write', shop ? '💬 Написати в магазин' : '💬 Написати продавцю', 'bg-emerald-600 hover:bg-emerald-700 text-white') +
+      (shop?.phone ? `<a href="${telHref(shop.phone)}" class="block text-center w-full font-semibold py-3 rounded-xl border hover:bg-gray-50">📞 ${esc(formatPhone(shop.phone))}</a>`
+        : l.profiles?.phone_verified_at && l.profiles?.show_phone ? btn('phone', '📞 Показати телефон', 'border hover:bg-gray-50') : '');
     $('#write').onclick = async () => {
       if (!user) return signIn();
       // Писати можна лише з номером, підтвердженим через Telegram (щоб отримати сповіщення про відповідь)

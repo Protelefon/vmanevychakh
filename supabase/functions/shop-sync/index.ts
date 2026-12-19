@@ -1,0 +1,179 @@
+// ВМаневичах — синхронізація товарів магазинів.
+// Викликається з бази кожні 15 хв (pg_cron → run_shop_sync) із секретом x-vm-internal.
+// Для кожного активного магазину: забирає каталог товарів у наявності, додає нові,
+// оновлює змінені, приховує ті, яких більше немає.
+// Ручна перевірка: GET ?health=1 (без секрету — лише статус останньої синхронізації).
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false },
+});
+
+const KEEP_DAYS = 3; // якщо синхронізація зупиниться, товари самі зникнуть через 3 дні
+
+type Prod = {
+  id: number; title: string; code?: string; category?: string; categoryId?: number;
+  mainGroup?: { id: string }; brand?: string; price?: number; old_price?: number;
+  residue?: number; image?: string; promo_text?: string;
+};
+
+// ---------- Категорії ----------
+function categorySlug(p: Prod): string {
+  const g = p.mainGroup?.id;
+  const c = (p.category || "").toLowerCase();
+  if (g === "laptops") return "electronics";
+  if (g === "phones") return /планшет/.test(c) ? "electronics" : "phones";
+  if (/штатив/.test(c)) return "accessories";
+  if (/дитяч/.test(c)) return "kids";
+  if (/товари для дому|нічник|ламп|світло/.test(c)) return "home";
+  if (/колонк|смартгодин|фітнес|відео|tv пристав|модем|роутер|комплектуюч|миш|клавіатур|комп аксес|аудіосервер|навушники|мікрофон|гарнітур/.test(c) && !/чохл/.test(c)) {
+    return "electronics";
+  }
+  return "accessories";
+}
+
+function condition(p: Prod): "new" | "used" {
+  return /(^|[\s\/])б\s*[\/\\]?\s*в(\s|$)/.test((p.category || "").toLowerCase()) ? "used" : "new";
+}
+
+function describe(p: Prod, shop: any): string {
+  const lines: string[] = [p.title];
+  if (p.promo_text) lines.push("", `🔥 ${p.promo_text}`);
+  if (p.old_price && p.price && p.old_price > p.price) lines.push(`Стара ціна: ${Math.round(p.old_price)} грн`);
+  lines.push("", `Стан: ${condition(p) === "used" ? "вживаний, перевірений магазином" : "новий"}`);
+  if (p.brand) lines.push(`Бренд: ${p.brand}`);
+  lines.push(`В наявності${p.residue && p.residue <= 3 ? `: ${p.residue} шт.` : ""}`);
+  if (p.code) lines.push(`Код товару: ${p.code}`);
+  lines.push("", `Магазин ${shop.name}`, `📍 ${shop.address}`, `🕘 ${shop.hours}`);
+  return lines.join("\n").slice(0, 5000);
+}
+
+// ---------- Каталог protelefon (сторінки по 50) ----------
+async function fetchProtelefon(feedUrl: string): Promise<Prod[]> {
+  const get = async (page: number) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await fetch(`${feedUrl}&page=${page}`, { headers: { "accept": "application/json" } });
+      if (r.ok) {
+        const j = await r.json();
+        if (j.partial) throw new Error(`page ${page}: partial`);
+        return j;
+      }
+      await new Promise((res) => setTimeout(res, 1000 * (attempt + 1)));
+    }
+    throw new Error(`page ${page}: failed`);
+  };
+  const first = await get(1);
+  const pages = first.paging?.total_pages ?? 1;
+  const total = first.paging?.total ?? 0;
+  const out: Prod[] = [...first.products];
+  const rest = Array.from({ length: pages - 1 }, (_, i) => i + 2);
+  for (let i = 0; i < rest.length; i += 6) {
+    const chunk = await Promise.all(rest.slice(i, i + 6).map(get));
+    chunk.forEach((j) => out.push(...j.products));
+  }
+  const uniq = new Map<number, Prod>();
+  out.forEach((p) => uniq.set(p.id, p));
+  if (uniq.size < total * 0.95) throw new Error(`incomplete: ${uniq.size} of ${total}`);
+  return [...uniq.values()];
+}
+
+async function syncShop(shop: any, cats: Record<string, number>) {
+  const products = (await fetchProtelefon(shop.feed_url))
+    .filter((p) => p.title && (p.residue ?? 1) > 0);
+
+  // Наявні оголошення магазину
+  const existing = new Map<string, any>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("listings")
+      .select("id, external_id, status, title, price, photos, category_id, condition, description, stock, expires_at")
+      .eq("shop_id", shop.id).range(from, from + 999);
+    if (error) throw error;
+    data.forEach((l) => existing.set(l.external_id, l));
+    if (data.length < 1000) break;
+  }
+  const activeBefore = [...existing.values()].filter((l) => l.status === "active").length;
+  if (activeBefore > 50 && products.length < activeBefore * 0.5) {
+    throw new Error(`suspicious drop: ${products.length} vs ${activeBefore} active`);
+  }
+
+  const now = Date.now();
+  const expires = new Date(now + KEEP_DAYS * 86400000).toISOString();
+  const refreshBefore = now + (KEEP_DAYS - 1) * 86400000; // термін продовжуємо раз на добу
+  const rows: any[] = [];
+  let added = 0, changed = 0;
+  for (const p of products) {
+    const ext = String(p.id);
+    const row = {
+      user_id: shop.owner_id, shop_id: shop.id, external_id: ext,
+      title: p.title.trim().slice(0, 100).padEnd(3, "."),
+      description: describe(p, shop),
+      price: p.price && p.price > 0 ? Math.round(p.price) : null,
+      is_negotiable: false,
+      condition: condition(p),
+      category_id: cats[categorySlug(p)] ?? cats["other"],
+      locality: shop.locality || "Маневичі",
+      photos: p.image ? [p.image] : [],
+      stock: p.residue ?? null,
+      status: "active",
+      expires_at: expires,
+      expiry_notified_at: new Date(now).toISOString(),
+    };
+    const old = existing.get(ext);
+    if (old?.status === "blocked") continue; // модератор заблокував — не чіпаємо
+    if (!old) { added++; rows.push(row); continue; }
+    const same = old.status === "active" && old.title === row.title && Number(old.price ?? -1) === (row.price ?? -1) &&
+      old.category_id === row.category_id && old.condition === row.condition && old.description === row.description &&
+      old.stock === row.stock && JSON.stringify(old.photos) === JSON.stringify(row.photos) &&
+      new Date(old.expires_at).getTime() > refreshBefore;
+    if (!same) { changed++; rows.push(row); }
+  }
+
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await sb.from("listings")
+      .upsert(rows.slice(i, i + 500), { onConflict: "shop_id,external_id" });
+    if (error) throw error;
+  }
+
+  // Немає в наявності — приховуємо
+  const present = new Set(products.map((p) => String(p.id)));
+  const gone = [...existing.values()].filter((l) => l.status === "active" && !present.has(l.external_id)).map((l) => l.id);
+  for (let i = 0; i < gone.length; i += 200) {
+    const { error } = await sb.from("listings").update({ status: "hidden" }).in("id", gone.slice(i, i + 200));
+    if (error) throw error;
+  }
+  return { products: products.length, added, changed, hidden: gone.length };
+}
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+  if (req.method === "GET" && url.searchParams.has("health")) {
+    const { data } = await sb.from("shops").select("slug, last_sync_at, last_sync_result");
+    return Response.json({ ok: true, shops: data });
+  }
+
+  const internal = req.headers.get("x-vm-internal");
+  const { data: s } = await sb.from("app_internal").select("value").eq("key", "notify_secret").maybeSingle();
+  if (!internal || !s?.value || internal !== s.value) return new Response("forbidden", { status: 403 });
+
+  const { data: catRows } = await sb.from("categories").select("id, slug");
+  const cats = Object.fromEntries((catRows || []).map((c) => [c.slug, c.id]));
+  const { data: shops } = await sb.from("shops").select("*").eq("is_active", true).not("feed_url", "is", null);
+
+  const results: Record<string, unknown> = {};
+  for (const shop of shops || []) {
+    const started = Date.now();
+    let result: any;
+    try {
+      result = { ok: true, ...(await syncShop(shop, cats)) };
+    } catch (e) {
+      result = { ok: false, error: String((e as Error)?.message || e) };
+    }
+    result.ms = Date.now() - started;
+    results[shop.slug] = result;
+    await sb.from("shops").update({
+      last_sync_result: result,
+      ...(result.ok ? { last_sync_at: new Date().toISOString() } : {}),
+    }).eq("id", shop.id);
+  }
+  return Response.json(results);
+});

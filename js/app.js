@@ -39,6 +39,7 @@ export function timeAgo(date) {
 
 export function photoUrl(path) {
   if (!path) return '/icons/placeholder.svg';
+  if (/^https:\/\//.test(path)) return path; // фото товарів магазинів (із сайту магазину)
   return sb.storage.from('listing-photos').getPublicUrl(path).data.publicUrl;
 }
 
@@ -54,12 +55,12 @@ export function listingCard(l) {
   return `
   <a href="/listing.html?id=${l.id}" class="block bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition">
     <div class="aspect-[4/3] bg-gray-100">
-      <img src="${esc(photoUrl(l.photos?.[0]))}" alt="" loading="lazy" class="w-full h-full object-cover">
+      <img src="${esc(photoUrl(l.photos?.[0]))}" alt="" loading="lazy" class="w-full h-full ${l.shop_id ? 'object-contain bg-white' : 'object-cover'}" onerror="this.onerror=null;this.src='/icons/placeholder.svg'">
     </div>
     <div class="p-3">
       <div class="font-semibold text-gray-900 line-clamp-2 leading-snug">${esc(l.title)}</div>
       <div class="mt-1 text-lg font-bold text-emerald-700">${esc(formatPrice(l))}</div>
-      <div class="mt-1 text-xs text-gray-500">${esc(l.locality)} · ${esc(timeAgo(l.created_at))}</div>
+      <div class="mt-1 text-xs text-gray-500">${l.shop_id ? '🏪 Магазин' : esc(timeAgo(l.created_at))} · ${esc(l.locality)}</div>
       ${l.status === 'sold' ? '<div class="mt-1 text-xs font-semibold text-orange-600">Продано</div>' : ''}
       ${l.status === 'expired' ? '<div class="mt-1 text-xs font-semibold text-gray-500">Термін показу завершився</div>' : ''}
     </div>

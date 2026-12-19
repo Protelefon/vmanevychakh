@@ -36,6 +36,8 @@
 
   <div id="cats" class="mt-4 flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
 
+  <div id="shopBox"></div>
+
   <div class="mt-4 flex items-baseline justify-between">
     <h2 id="feedTitle" class="text-lg font-bold">Свіжі оголошення</h2>
   </div>
@@ -55,6 +57,7 @@ await initLayout('home');
 const state = {
   q: param('q') || '', cat: param('cat') || '', loc: param('loc') || '',
   sort: param('sort') || 'new', pmin: param('pmin') || '', pmax: param('pmax') || '',
+  shop: param('shop') || '',
   page: 0,
 };
 $('#q').value = state.q; $('#sort').value = state.sort;
@@ -62,7 +65,52 @@ $('#pmin').value = state.pmin; $('#pmax').value = state.pmax;
 
 if (!configured) { $('#empty').classList.remove('hidden'); $('#empty').textContent = 'Після підключення бази тут з’являться оголошення.'; }
 else {
-  const [cats, locs] = await Promise.all([getCategories(), getLocalities()]);
+  const [cats, locs, shopsRes] = await Promise.all([getCategories(), getLocalities(),
+    sb.from('shops').select('id,slug,name,address,phone,hours').eq('is_active', true)]);
+  const shops = shopsRes.data || [];
+  const shopBySlug = Object.fromEntries(shops.map((s) => [s.slug, s]));
+  const noFilters = () => !state.q && !state.cat && !state.loc && !state.pmin && !state.pmax && !state.shop;
+  const telHref = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
+
+  // Головна без фільтрів: стрічка товарів магазинів; ?shop=slug — сторінка магазину
+  async function renderShops() {
+    const box = $('#shopBox');
+    const shop = shopBySlug[state.shop];
+    if (shop) {
+      box.innerHTML = `
+      <div class="mt-4 bg-white rounded-2xl shadow-sm p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+        <div class="text-4xl">🏪</div>
+        <div class="flex-1">
+          <div class="font-bold text-lg">${esc(shop.name)}</div>
+          <div class="text-sm text-gray-600">📍 ${esc(shop.address || '')}</div>
+          <div class="text-sm text-gray-600">🕘 ${esc(shop.hours || '')}</div>
+        </div>
+        ${shop.phone ? `<a href="${telHref(shop.phone)}" class="text-center font-semibold px-4 py-3 rounded-xl bg-emerald-600 text-white">📞 Подзвонити</a>` : ''}
+      </div>`;
+      return;
+    }
+    if (!noFilters() || !shops.length) { box.innerHTML = ''; return; }
+    const blocks = await Promise.all(shops.map(async (shop) => {
+      const [{ data: items = [] }, { count }] = await Promise.all([
+        sb.from('listings').select('id,title,price,locality,photos,created_at,status,shop_id')
+          .eq('status', 'active').eq('shop_id', shop.id).eq('category_id', catBySlug.phones?.id ?? -1)
+          .order('created_at', { ascending: false }).limit(12),
+        sb.from('listings').select('id', { count: 'exact', head: true }).eq('status', 'active').eq('shop_id', shop.id),
+      ]);
+      if (!count) return '';
+      return `
+      <div class="mt-5">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 class="text-lg font-bold">🏪 ${esc(shop.name)} — у наявності</h2>
+          <a href="/?shop=${esc(shop.slug)}" class="text-sm font-semibold text-emerald-700 whitespace-nowrap">Усі ${count} →</a>
+        </div>
+        <div class="mt-3 flex gap-3 overflow-x-auto no-scrollbar pb-1">
+          ${(items || []).map((l) => `<div class="shrink-0 w-40 sm:w-48">${listingCard(l)}</div>`).join('')}
+        </div>
+      </div>`;
+    }));
+    box.innerHTML = blocks.join('');
+  }
   locs.forEach((l) => $('#loc').insertAdjacentHTML('beforeend', `<option>${esc(l.name)}</option>`));
   $('#loc').value = state.loc;
 
@@ -74,7 +122,9 @@ else {
 
   async function load(reset) {
     if (reset) { state.page = 0; $('#grid').innerHTML = ''; }
-    let query = sb.from('listings').select('id,title,price,locality,photos,created_at,status').eq('status', 'active');
+    let query = sb.from('listings').select('id,title,price,locality,photos,created_at,status,shop_id').eq('status', 'active');
+    if (shopBySlug[state.shop]) query = query.eq('shop_id', shopBySlug[state.shop].id);
+    else if (noFilters()) query = query.is('shop_id', null);
     const q = state.q.replace(/[,()%*\\]/g, ' ').trim();
     if (q) query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
     if (state.cat && catBySlug[state.cat]) query = query.eq('category_id', catBySlug[state.cat].id);
@@ -89,8 +139,11 @@ else {
     if (error) { console.error(error); return; }
     $('#grid').insertAdjacentHTML('beforeend', data.map(listingCard).join(''));
     $('#empty').classList.toggle('hidden', !(reset && data.length === 0));
+    if (reset && !data.length) $('#empty').textContent = noFilters()
+      ? 'Поки що оголошень від людей немає — подай перше!' : 'Нічого не знайдено. Спробуй змінити пошук.';
     $('#more').classList.toggle('hidden', data.length < PAGE_SIZE);
-    const title = state.q ? `Результати: «${esc(state.q)}»` : state.cat ? esc(catBySlug[state.cat]?.name || '') : 'Свіжі оголошення';
+    const title = state.q ? `Результати: «${esc(state.q)}»` : state.cat ? esc(catBySlug[state.cat]?.name || '')
+      : shopBySlug[state.shop] ? 'Товари магазину' : noFilters() && shops.length ? 'Оголошення від людей' : 'Свіжі оголошення';
     $('#feedTitle').innerHTML = title;
   }
 
@@ -98,18 +151,20 @@ else {
     state.q = $('#q').value.trim(); state.loc = $('#loc').value; state.sort = $('#sort').value;
     state.pmin = $('#pmin').value; state.pmax = $('#pmax').value;
     const p = new URLSearchParams();
-    for (const k of ['q', 'cat', 'loc', 'sort', 'pmin', 'pmax']) if (state[k] && !(k === 'sort' && state[k] === 'new')) p.set(k, state[k]);
+    for (const k of ['q', 'cat', 'loc', 'sort', 'pmin', 'pmax', 'shop']) if (state[k] && !(k === 'sort' && state[k] === 'new')) p.set(k, state[k]);
     history.replaceState(null, '', p.toString() ? `?${p}` : '/');
     document.querySelectorAll('[data-cat]').forEach((b) => {
       const on = b.dataset.cat === state.cat;
       b.className = `shrink-0 px-3 py-2 rounded-full border text-sm whitespace-nowrap ${on ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white hover:bg-gray-100'}`;
     });
+    renderShops();
     load(true);
   }
 
   $('#searchForm').onsubmit = (e) => { e.preventDefault(); apply(); };
   ['loc', 'sort'].forEach((id) => $('#' + id).onchange = apply);
   $('#more').onclick = () => { state.page++; load(false); };
+  renderShops();
   load(true);
 }
 </script>
