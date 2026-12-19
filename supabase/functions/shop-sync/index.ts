@@ -10,6 +10,9 @@ const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 });
 
 const KEEP_DAYS = 3; // якщо синхронізація зупиниться, товари самі зникнуть через 3 дні
+const DETAILS_PER_RUN = 80;        // скільки карток товару (усі фото + опис) забираємо за один прохід
+const DETAILS_MAX_AGE_DAYS = 3;    // як часто оновлюємо фото й опис кожного товару
+const MAX_PHOTOS = 8;
 
 type Prod = {
   id: number; title: string; code?: string; category?: string; categoryId?: number;
@@ -70,8 +73,9 @@ function condition(p: Prod): "new" | "used" {
   return /(^|[\s\/])б\s*[\/\\]?\s*в(\s|$)/.test((p.category || "").toLowerCase()) ? "used" : "new";
 }
 
-function describe(p: Prod, shop: any): string {
+function describe(p: Prod, shop: any, shopText: string | null): string {
   const lines: string[] = [p.title];
+  if (shopText) lines.push("", shopText);
   if (p.promo_text) lines.push("", `🔥 ${p.promo_text}`);
   lines.push("", `Стан: ${condition(p) === "used" ? "вживаний, перевірений магазином" : "новий"}`);
   if (p.brand) lines.push(`Бренд: ${p.brand}`);
@@ -79,6 +83,32 @@ function describe(p: Prod, shop: any): string {
   if (p.code) lines.push(`Код товару: ${p.code}`);
   lines.push("", `Магазин ${shop.name}`, `📍 ${shop.address}`, `🕘 ${shop.hours}`);
   return lines.join("\n").slice(0, 5000);
+}
+
+// ---------- Картка товару на сайті магазину: усі фото й опис ----------
+const unhtml = (t: string) => t.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")
+  .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+
+async function fetchDetails(shop: any, code: string): Promise<{ images: string[]; text: string | null } | null> {
+  try {
+    const base = String(shop.website || "").replace(/\/$/, "");
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch(`${base}/product/${encodeURIComponent(code)}`, { signal: ctrl.signal, headers: { accept: "text/html" } });
+    clearTimeout(t);
+    if (!r.ok) return null;
+    const html = await r.text();
+    const images: string[] = [];
+    for (const m of html.matchAll(/\/product-images\/[0-9a-f]{20,}\.(?:jpg|jpeg|png|webp)/gi)) {
+      const u = base + m[0];
+      if (!images.includes(u)) images.push(u);
+    }
+    const d = html.match(/<p[^>]*id="modal-description"[^>]*>([\s\S]*?)<\/p>/i);
+    const text = d ? unhtml(d[1]).trim().slice(0, 3000) : null;
+    return { images: images.slice(0, MAX_PHOTOS), text: text || null };
+  } catch {
+    return null;
+  }
 }
 
 // ---------- Каталог protelefon (сторінки по 50) ----------
@@ -118,7 +148,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
   const existing = new Map<string, any>();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb.from("listings")
-      .select("id, external_id, status, title, price, online_price, external_url, photos, category_id, subcategory, condition, description, stock, expires_at")
+      .select("id, external_id, status, title, price, online_price, external_url, photos, category_id, subcategory, condition, description, stock, expires_at, shop_text, details_checked_at")
       .eq("shop_id", shop.id).range(from, from + 999);
     if (error) throw error;
     data.forEach((l) => existing.set(l.external_id, l));
@@ -130,6 +160,18 @@ async function syncShop(shop: any, cats: Record<string, number>) {
   }
 
   const now = Date.now();
+
+  // Які картки товару оновити в цей прохід: нові й давно не перевірені, спершу телефони та техніка
+  const stale = (l: any) => !l?.details_checked_at || now - new Date(l.details_checked_at).getTime() > DETAILS_MAX_AGE_DAYS * 86400000;
+  const prio = (p: Prod) => (p.mainGroup?.id === "accessories" ? 1 : 0);
+  const want = products.filter((p) => p.code && existing.get(String(p.id))?.status !== "blocked" && stale(existing.get(String(p.id))))
+    .sort((a, b) => prio(a) - prio(b)).slice(0, DETAILS_PER_RUN);
+  const details = new Map<string, { images: string[]; text: string | null }>();
+  for (let i = 0; i < want.length; i += 6) {
+    const chunk = await Promise.all(want.slice(i, i + 6).map(async (p) => [String(p.id), await fetchDetails(shop, p.code!)] as const));
+    for (const [id, d] of chunk) if (d) details.set(id, d);
+  }
+
   const expires = new Date(now + KEEP_DAYS * 86400000).toISOString();
   const refreshBefore = now + (KEEP_DAYS - 1) * 86400000; // термін продовжуємо раз на добу
   const rows: any[] = [];
@@ -141,10 +183,18 @@ async function syncShop(shop: any, cats: Record<string, number>) {
     const online = p.price && p.price > 0 ? Math.round(p.price) : null;
     const storeRaw = p.retailPrice || p.storePrice;
     const store = storeRaw && storeRaw > 0 ? Math.round(storeRaw) : online;
+    const prevRow = existing.get(ext);
+    const det = details.get(ext);
+    const keepOld = !det && prevRow?.details_checked_at && (prevRow.photos?.length ?? 0) > 0;
+    const photos = det?.images.length ? det.images : keepOld ? prevRow.photos : (p.image ? [p.image] : []);
+    const shopText: string | null = det ? det.text : (prevRow?.shop_text ?? null);
+    const checkedAt: string | null = det ? new Date(now).toISOString() : (prevRow?.details_checked_at ?? null);
     const row = {
       user_id: shop.owner_id, shop_id: shop.id, external_id: ext,
       title: p.title.trim().slice(0, 100).padEnd(3, "."),
-      description: describe(p, shop),
+      description: describe(p, shop, shopText),
+      shop_text: shopText,
+      details_checked_at: checkedAt,
       price: store,
       online_price: online && store && online < store ? online : null,
       external_url: p.code && shop.website ? `${shop.website.replace(/\/$/, "")}/product/${encodeURIComponent(p.code)}` : null,
@@ -153,7 +203,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
       category_id: cats[slug] ?? cats["other"],
       subcategory: subcategory(p, slug),
       locality: shop.locality || "Маневичі",
-      photos: p.image ? [p.image] : [],
+      photos,
       stock: p.residue ?? null,
       status: "active",
       expires_at: expires,
@@ -166,6 +216,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
       Number(old.online_price ?? -1) === (row.online_price ?? -1) && old.external_url === row.external_url &&
       old.category_id === row.category_id && old.subcategory === row.subcategory && old.condition === row.condition && old.description === row.description &&
       old.stock === row.stock && JSON.stringify(old.photos) === JSON.stringify(row.photos) &&
+      old.details_checked_at === row.details_checked_at &&
       new Date(old.expires_at).getTime() > refreshBefore;
     if (!same) { changed++; rows.push(row); }
   }
@@ -183,7 +234,8 @@ async function syncShop(shop: any, cats: Record<string, number>) {
     const { error } = await sb.from("listings").update({ status: "hidden" }).in("id", gone.slice(i, i + 200));
     if (error) throw error;
   }
-  return { products: products.length, added, changed, hidden: gone.length };
+  return { products: products.length, added, changed, hidden: gone.length, details: details.size,
+    details_pending: products.filter((p) => !details.has(String(p.id)) && stale(existing.get(String(p.id)))).length };
 }
 
 Deno.serve(async (req) => {
