@@ -54,8 +54,8 @@ export function toast(text, type = 'ok') {
 export function listingCard(l) {
   return `
   <a href="/listing.html?id=${l.id}" class="block bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition">
-    <div class="aspect-[4/3] ${l.shop_id ? 'bg-white' : 'bg-gray-100'}">
-      <img src="${esc(photoUrl(l.photos?.[0]))}" alt="" loading="lazy" class="w-full h-full ${l.shop_id ? 'object-contain bg-white' : 'object-cover'}" onerror="this.onerror=null;this.src='/icons/placeholder.svg'">
+    <div class="aspect-[4/3] bg-white">
+      <img src="${esc(photoUrl(l.photos?.[0]))}" alt="" loading="lazy" class="w-full h-full object-contain bg-white" onerror="this.onerror=null;this.src='/icons/placeholder.svg'">
     </div>
     <div class="p-3">
       <div class="font-semibold text-gray-900 line-clamp-2 leading-snug">${esc(l.title)}</div>
