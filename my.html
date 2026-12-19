@@ -63,7 +63,8 @@ if (profile?.phone_verified_at) {
     <div class="bg-white rounded-2xl shadow-sm p-4 flex flex-wrap items-center gap-x-4 gap-y-2">
       <div class="font-semibold">📱 ${esc(formatPhone(myPhone))}</div>
       <span class="text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-full px-2 py-1">✓ Номер підтверджено</span>
-      <label class="flex items-center gap-2 text-sm ml-auto"><input id="showPhone" type="checkbox" ${profile.show_phone ? 'checked' : ''}> Показувати номер в оголошеннях</label>
+      <label class="flex items-start gap-2 text-sm ml-auto cursor-pointer"><input id="showPhone" type="checkbox" class="mt-0.5" ${profile.show_phone ? 'checked' : ''}>
+        <span>Показувати номер в оголошеннях<span class="block text-xs text-emerald-700">Рекомендовано — збільшує продажі</span></span></label>
     </div>`;
   $('#showPhone').onchange = async (e) => {
     const { error } = await sb.from('profiles').update({ show_phone: e.target.checked }).eq('id', user.id);
@@ -76,15 +77,19 @@ if (profile?.phone_verified_at) {
 // Сповіщення в Telegram
 const { data: st } = await sb.rpc('my_settings');
 if (st?.telegram_connected) {
+  const locked = !!st.notify_locked;
   $('#notifyBox').innerHTML = `
-    <label class="bg-white rounded-2xl shadow-sm p-4 flex items-center gap-3 cursor-pointer">
-      <input id="notifyTg" type="checkbox" class="w-5 h-5" ${st.notify_telegram ? 'checked' : ''}>
+    <label class="bg-white rounded-2xl shadow-sm p-4 flex items-center gap-3 ${locked ? '' : 'cursor-pointer'}">
+      <input id="notifyTg" type="checkbox" class="w-5 h-5" ${st.notify_telegram || locked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
       <span><span class="font-semibold">🔔 Сповіщення в Telegram</span>
-      <span class="block text-xs text-gray-500">Нові повідомлення в чатах і нагадування, коли оголошення скоро завершиться</span></span>
+      <span class="block text-xs text-gray-500">${locked
+        ? 'Увімкнено завжди, поки у вас є активні оголошення — щоб ви не пропустили жодного покупця.'
+        : 'Нові повідомлення в чатах і нагадування, коли оголошення скоро завершиться'}</span></span>
     </label>`;
   $('#notifyTg').onchange = async (e) => {
     const { error } = await sb.rpc('set_notify_telegram', { p_on: e.target.checked });
-    toast(error ? 'Не вдалося зберегти' : (e.target.checked ? 'Сповіщення увімкнено' : 'Сповіщення вимкнено'), error ? 'error' : 'ok');
+    if (error) { e.target.checked = true; return toast('Поки є активні оголошення, сповіщення вимкнути не можна', 'error'); }
+    toast(e.target.checked ? 'Сповіщення увімкнено' : 'Сповіщення вимкнено');
   };
 }
 
