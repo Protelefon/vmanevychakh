@@ -94,7 +94,7 @@ else {
       const [{ data: items = [] }, { count }] = await Promise.all([
         sb.from('listings').select('id,title,price,locality,photos,created_at,status,shop_id')
           .eq('status', 'active').eq('shop_id', shop.id).eq('category_id', catBySlug.phones?.id ?? -1)
-          .order('created_at', { ascending: false }).limit(12),
+          .order('price', { ascending: false, nullsFirst: false }).limit(12),
         sb.from('listings').select('id', { count: 'exact', head: true }).eq('status', 'active').eq('shop_id', shop.id),
       ]);
       if (!count) return '';
