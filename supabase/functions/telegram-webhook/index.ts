@@ -49,32 +49,72 @@ const MESSAGE_DELAY_MS = 20_000; // якщо людина зараз у чаті
 async function handleInternal(p: any) {
   if (p?.type === "new_message" && Number(p.message_id)) return notifyNewMessage(Number(p.message_id));
   if (p?.type === "expiring") return notifyExpiring();
-  if (p?.type === "shop_reports") return sendShopReports(p.period === "last_30" ? "last_30" : "last_month", Number(p.shop_id) || null);
+  if (p?.type === "shop_reports") {
+    const period = ["last_week", "last_month", "last_30"].includes(p.period) ? p.period : "last_month";
+    return sendShopReports(period, Number(p.shop_id) || null);
+  }
 }
 
-// ---------- Звіт магазинам (1-го числа за минулий місяць або за 30 днів на вимогу адміна) ----------
+// ---------- Звіти магазинам: щотижня (пн) і підсумок місяця (1-го числа) ----------
 
+type Period = "last_week" | "last_month" | "last_30";
 const fmtN = (n: unknown) => Number(n || 0).toLocaleString("uk-UA");
 function fmtTime(sec: number) {
   const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
   return h ? `${h} год ${m} хв` : `${m} хв`;
 }
-
-async function sendShopReports(period: "last_month" | "last_30", onlyShop: number | null) {
-  // Межі періоду за київським часом
+// Зміна порівняно з попереднім періодом: «(+12% ↑)»
+function trend(cur: number, prev: number) {
+  if (!prev) return cur ? " <i>(новий показник)</i>" : "";
+  const d = Math.round((cur - prev) / prev * 100);
+  if (d === 0) return " <i>(як минулого разу)</i>";
+  return d > 0 ? ` <i>(+${d}% ↑)</i>` : ` <i>(${d}% ↓)</i>`;
+}
+const KYIV_OFFSET_H = 2; // київський час узимку; влітку різниця в 1 год не критична для звіту
+function kyivMidnight(y: number, m: number, d: number) {
+  return new Date(Date.UTC(y, m, d) - KYIV_OFFSET_H * 3600_000);
+}
+function periodRange(period: Period) {
   const now = new Date();
-  let from: Date, to: Date, label: string;
-  if (period === "last_month") {
-    const kyiv = new Date(now.toLocaleString("en-US", { timeZone: "Europe/Kyiv" }));
-    const y = kyiv.getMonth() === 0 ? kyiv.getFullYear() - 1 : kyiv.getFullYear();
-    const mIdx = (kyiv.getMonth() + 11) % 12;
-    from = new Date(Date.UTC(y, mIdx, 1) - 2 * 3600_000);
-    to = new Date(Date.UTC(mIdx === 11 ? y + 1 : y, (mIdx + 1) % 12, 1) - 2 * 3600_000);
-    label = "за " + new Date(Date.UTC(y, mIdx, 15)).toLocaleDateString("uk-UA", { month: "long", year: "numeric" });
-  } else {
-    to = now; from = new Date(now.getTime() - 30 * 86_400_000);
-    label = "за останні 30 днів";
+  const k = new Date(now.getTime() + KYIV_OFFSET_H * 3600_000); // «київський» календар
+  if (period === "last_week") {
+    const dow = (k.getUTCDay() + 6) % 7; // 0 = понеділок
+    const to = kyivMidnight(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate() - dow);
+    const from = new Date(to.getTime() - 7 * 86_400_000);
+    const d = (x: Date) => new Date(x.getTime() + KYIV_OFFSET_H * 3600_000).toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "UTC" });
+    return { from, to, label: `за тиждень ${d(from)} – ${d(new Date(to.getTime() - 1))}`, title: "Тижневий звіт" };
   }
+  if (period === "last_month") {
+    const to = kyivMidnight(k.getUTCFullYear(), k.getUTCMonth(), 1);
+    const from = kyivMidnight(k.getUTCFullYear(), k.getUTCMonth() - 1, 1);
+    const name = new Date(Date.UTC(k.getUTCFullYear(), k.getUTCMonth() - 1, 15)).toLocaleDateString("uk-UA", { month: "long", year: "numeric", timeZone: "UTC" });
+    return { from, to, label: `за ${name}`, title: "Підсумок місяця" };
+  }
+  return { from: new Date(now.getTime() - 30 * 86_400_000), to: now, label: "за останні 30 днів", title: "Звіт" };
+}
+
+// Короткий висновок: що магазину зробити, щоб покращити результат
+// deno-lint-ignore no-explicit-any
+function advice(r: any, prev: any, noPhoto: number, monthly: boolean): string[] {
+  const tips: string[] = [];
+  const views = Number(r.views) || 0, phone = Number(r.phone) || 0, chats = Number(r.chats) || 0;
+  const contacts = phone + chats;
+  if (noPhoto > 0) tips.push(`📸 ${fmtN(noPhoto)} товарів без фото — товари з фото переглядають помітно частіше. Додайте фото хоча б до найпопулярніших.`);
+  if (views < (monthly ? 100 : 25)) tips.push("📢 Переглядів поки мало. Повісьте QR-наліпку УМаневичах біля каси та поділіться посиланням на свій магазин у вайбер-групах і соцмережах.");
+  else if (views >= 50 && contacts / views < 0.02) tips.push("💬 Товари дивляться, але рідко звертаються. Перевірте ціни й описи у найпопулярніших товарах — можливо, бракує деталей (стан, гарантія, комплект).");
+  if (prev && Number(prev.views) > 20 && views < Number(prev.views) * 0.7) tips.push("📉 Переглядів менше, ніж минулого разу. Додайте нові товари або оновіть ціни — свіжі оголошення частіше бачать.");
+  if (chats > 0) tips.push("⚡ Відповідайте в чаті якомога швидше — покупці часто пишуть кільком продавцям одночасно.");
+  const top = (r.top_views ?? [])[0];
+  if (top && monthly) tips.push(`🏆 Найбільше цікавились «${esc(clip(top.title, 45))}» — тримайте його в наявності й покажіть на вітрині.`);
+  if (!tips.length) tips.push("👍 Усе йде добре — продовжуйте додавати товари й тримати ціни актуальними.");
+  return tips.slice(0, monthly ? 4 : 2);
+}
+
+async function sendShopReports(period: Period, onlyShop: number | null) {
+  const { from, to, label, title } = periodRange(period);
+  const len = to.getTime() - from.getTime();
+  const prevFrom = new Date(from.getTime() - len), prevTo = from;
+  const monthly = period !== "last_week";
 
   let q = sb.from("shops").select("id, name, slug, owner_id").eq("is_active", true);
   if (onlyShop) q = q.eq("id", onlyShop);
@@ -82,23 +122,30 @@ async function sendShopReports(period: "last_month" | "last_30", onlyShop: numbe
   for (const shop of shops ?? []) {
     const { data: owner } = await sb.from("profiles").select("telegram_id").eq("id", shop.owner_id).maybeSingle();
     if (!owner?.telegram_id) continue;
-    const { data: r } = await sb.rpc("shop_report", { p_shop_id: shop.id, p_from: from.toISOString(), p_to: to.toISOString() });
+    const [{ data: r }, { data: prev }, { count: noPhoto }] = await Promise.all([
+      sb.rpc("shop_report", { p_shop_id: shop.id, p_from: from.toISOString(), p_to: to.toISOString() }),
+      sb.rpc("shop_report", { p_shop_id: shop.id, p_from: prevFrom.toISOString(), p_to: prevTo.toISOString() }),
+      sb.from("listings").select("id", { count: "exact", head: true }).eq("shop_id", shop.id).eq("status", "active").eq("photos", "{}"),
+    ]);
     if (!r) continue;
-    const top = (r.top_views ?? []).slice(0, 5)
+    const p = prev || {};
+    const top = (r.top_views ?? []).slice(0, monthly ? 5 : 3)
       .map((t: { title: string; n: number }, i: number) => `${i + 1}. ${esc(clip(t.title, 50))} — ${fmtN(t.n)}`).join("\n");
-    const topPhone = (r.top_phone ?? []).slice(0, 3)
-      .map((t: { title: string; n: number }) => `• ${esc(clip(t.title, 50))} — ${fmtN(t.n)}`).join("\n");
+    const topPhone = monthly ? (r.top_phone ?? []).slice(0, 3)
+      .map((t: { title: string; n: number }) => `• ${esc(clip(t.title, 50))} — ${fmtN(t.n)}`).join("\n") : "";
+    const tips = advice(r, prev, noPhoto ?? 0, monthly).map((t) => `• ${t}`).join("\n");
     const text =
-      `📊 <b>Звіт УМаневичах для «${esc(shop.name)}»</b>\n${label}\n\n` +
-      `👁 Переглядів товарів: <b>${fmtN(r.views)}</b>\n` +
-      `🙋 Відвідувачів: <b>${fmtN(r.visitors)}</b>\n` +
-      `📞 Натиснули на ваш номер: <b>${fmtN(r.phone)}</b>\n` +
-      `💬 Написали в чат: <b>${fmtN(r.chats)}</b>\n` +
-      (r.site ? `🛒 Перейшли на ваш сайт: <b>${fmtN(r.site)}</b>\n` : "") +
+      `📊 <b>${title} УМаневичах</b>\n«${esc(shop.name)}» ${label}\n\n` +
+      `👁 Переглядів товарів: <b>${fmtN(r.views)}</b>${trend(r.views, p.views)}\n` +
+      `🙋 Відвідувачів: <b>${fmtN(r.visitors)}</b>${trend(r.visitors, p.visitors)}\n` +
+      `📞 Натиснули на ваш номер: <b>${fmtN(r.phone)}</b>${trend(r.phone, p.phone)}\n` +
+      `💬 Написали в чат: <b>${fmtN(r.chats)}</b>${trend(r.chats, p.chats)}\n` +
+      (r.site ? `🛒 Перейшли на ваш сайт: <b>${fmtN(r.site)}</b>${trend(r.site, p.site)}\n` : "") +
       `⏱ Провели часу на ваших товарах: <b>${fmtTime(Number(r.seconds) || 0)}</b>\n` +
       `📦 Товарів на сайті зараз: <b>${fmtN(r.active)}</b>\n` +
       (top ? `\n🏆 <b>Найпопулярніші товари</b>\n${top}\n` : "") +
-      (topPhone ? `\n📞 <b>Частіше дзвонили щодо</b>\n${topPhone}\n` : "");
+      (topPhone ? `\n📞 <b>Частіше дзвонили щодо</b>\n${topPhone}\n` : "") +
+      `\n💡 <b>Що можна покращити</b>\n${tips}`;
     await send(owner.telegram_id, text, { inline_keyboard: [[{ text: "Відкрити мій магазин", url: `${SITE}/?shop=${shop.slug}` }]] });
     await sleep(60);
   }

@@ -49,7 +49,7 @@
       <select id="sDays" class="border rounded-xl px-3 py-2 bg-white">
         <option value="7">За 7 днів</option><option value="30" selected>За 30 днів</option><option value="90">За 90 днів</option>
       </select>
-      <span class="text-xs text-gray-500">1-го числа кожного місяця власникам магазинів автоматично йде звіт у Telegram.</span>
+      <span class="text-xs text-gray-500">Власникам магазинів автоматично йде звіт у Telegram: щопонеділка — за тиждень, 1-го числа — підсумок місяця з порадами.</span>
     </div>
     <div id="shops" class="mt-3 space-y-3"></div>
   </section>
@@ -107,7 +107,10 @@ async function loadShops() {
       <div class="flex flex-wrap items-center gap-2 justify-between">
         <div><a href="/?shop=${esc(s.slug)}" target="_blank" class="font-bold text-lg hover:underline">🏪 ${esc(s.name)}</a>
           <div class="text-xs text-gray-500">Власник: ${esc(s.owner_name || '—')} · Telegram: ${s.owner_telegram ? '✅ підключено' : '❌ не підключено (звіт не дійде)'} · Синхронізація: ${s.last_sync_at ? esc(timeAgo(s.last_sync_at)) : '—'}</div></div>
-        <button data-send-report="${s.id}" ${s.owner_telegram ? '' : 'disabled'} class="px-3 py-2 rounded-xl text-sm font-semibold ${s.owner_telegram ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-400'}">📨 Надіслати звіт у Telegram</button>
+        <div class="flex gap-2">
+          <button data-send-report="${s.id}" data-period="last_week" ${s.owner_telegram ? '' : 'disabled'} class="px-3 py-2 rounded-xl text-sm font-semibold ${s.owner_telegram ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-400'}">📨 Тижневий звіт</button>
+          <button data-send-report="${s.id}" data-period="last_month" ${s.owner_telegram ? '' : 'disabled'} class="px-3 py-2 rounded-xl text-sm font-semibold border ${s.owner_telegram ? '' : 'text-gray-400'}">📨 Підсумок місяця</button>
+        </div>
       </div>
       <div class="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
         ${cell(fmt(r.views), '👁 Переглядів товарів')}${cell(fmt(r.visitors), '🙋 Відвідувачів')}
@@ -123,8 +126,8 @@ $('#sDays').onchange = loadShops;
 $('#shops').onclick = async (e) => {
   const b = e.target.closest('[data-send-report]'); if (!b) return;
   b.disabled = true;
-  const { error } = await sb.rpc('admin_send_shop_report', { p_shop_id: Number(b.dataset.sendReport) });
-  toast(error ? 'Не вдалося надіслати' : 'Звіт за 30 днів надіслано власнику в Telegram', error ? 'error' : 'ok');
+  const { error } = await sb.rpc('admin_send_shop_report', { p_shop_id: Number(b.dataset.sendReport), p_period: b.dataset.period });
+  toast(error ? 'Не вдалося надіслати' : 'Звіт надіслано власнику в Telegram', error ? 'error' : 'ok');
   b.disabled = false;
 };
 renderTabs();
