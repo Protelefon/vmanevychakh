@@ -305,7 +305,7 @@ export async function initLayout(active = '') {
 
   const footer = document.createElement('footer');
   footer.className = 'max-w-6xl mx-auto px-4 py-6 text-center text-xs text-gray-500';
-  footer.innerHTML = `© ${new Date().getFullYear()} ${SITE_NAME} · <a href="/privacy.html" class="underline hover:text-gray-800">Політика конфіденційності</a>`;
+  footer.innerHTML = `© ${new Date().getFullYear()} ${SITE_NAME} · <a href="/business.html" class="underline hover:text-gray-800">Для бізнесу</a> · <a href="/privacy.html" class="underline hover:text-gray-800">Політика конфіденційності</a>`;
   document.querySelector('main')?.after(footer);
 
   $('#loginBtn')?.addEventListener('click', signIn);

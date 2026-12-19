@@ -53,6 +53,20 @@ async function handleInternal(p: any) {
     const period = ["last_week", "last_month", "last_30"].includes(p.period) ? p.period : "last_month";
     return sendShopReports(period, Number(p.shop_id) || null);
   }
+  if (p?.type === "shop_approved" && Number(p.shop_id)) return notifyShopApproved(Number(p.shop_id));
+}
+
+async function notifyShopApproved(shopId: number) {
+  const { data: shop } = await sb.from("shops").select("name, slug, owner_id").eq("id", shopId).maybeSingle();
+  if (!shop) return;
+  const { data: owner } = await sb.from("profiles").select("telegram_id").eq("id", shop.owner_id).maybeSingle();
+  if (!owner?.telegram_id) return;
+  await send(owner.telegram_id,
+    `🎉 Магазин <b>«${esc(shop.name)}»</b> зареєстровано на УМаневичах!\n\n` +
+    `Що далі:\n• Ми зв’яжемося з вами, щоб підключити ваші товари.\n` +
+    `• У кабінеті бізнесу на сайті — основні цифри вашого магазину.\n` +
+    `• Сюди щопонеділка приходитиме звіт за тиждень, а 1-го числа — підсумок місяця з порадами.`,
+    { inline_keyboard: [[{ text: "Кабінет бізнесу", url: `${SITE}/business.html` }]] });
 }
 
 // ---------- Звіти магазинам: щотижня (пн) і підсумок місяця (1-го числа) ----------

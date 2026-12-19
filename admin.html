@@ -51,6 +51,7 @@
       </select>
       <span class="text-xs text-gray-500">Власникам магазинів автоматично йде звіт у Telegram: щопонеділка — за тиждень, 1-го числа — підсумок місяця з порадами.</span>
     </div>
+    <div id="apps" class="mt-3 space-y-2"></div>
     <div id="shops" class="mt-3 space-y-3"></div>
   </section>
 
@@ -95,7 +96,39 @@ $('#tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) {
 
 // ---------- Магазини: статистика і звіт ----------
 const fmtTime = (sec) => { sec = Number(sec || 0); const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? `${h} год ${m} хв` : `${m} хв`; };
+const SOURCE = { manual: 'вручну', table: 'Excel/Google-таблиця', website: 'свій сайт', prom: 'Prom/Rozetka', crm: 'CRM / облік' };
+async function loadApps() {
+  const { data: apps = [] } = await sb.from('shop_applications')
+    .select('id,name,address,phone,hours,goods,source,source_url,comment,created_at,profiles(name)')
+    .eq('status', 'pending').order('created_at');
+  $('#apps').innerHTML = (apps || []).length ? '<h3 class="font-bold">🆕 Заявки бізнесів</h3>' + apps.map((a) => `
+    <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm">
+      <div class="font-bold">${esc(a.name)} <span class="font-normal text-gray-500">· ${esc(a.profiles?.name || '')} · ${esc(timeAgo(a.created_at))}</span></div>
+      <div>📍 ${esc(a.address)} · 📞 ${esc(a.phone)}${a.hours ? ` · 🕘 ${esc(a.hours)}` : ''}</div>
+      ${a.goods ? `<div>🛍 ${esc(a.goods)}</div>` : ''}
+      <div>📦 Товари: ${esc(SOURCE[a.source] || a.source)}${a.source_url ? ` — <a href="${esc(a.source_url)}" target="_blank" rel="noopener" class="underline">${esc(a.source_url)}</a>` : ''}</div>
+      ${a.comment ? `<div class="text-gray-600">💬 ${esc(a.comment)}</div>` : ''}
+      <div class="mt-2 flex gap-2">
+        <button data-approve="${a.id}" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold">✅ Схвалити</button>
+        <button data-reject="${a.id}" class="px-3 py-1.5 rounded-xl border">Відхилити</button>
+      </div>
+    </div>`).join('') : '';
+}
+$('#apps').onclick = async (e) => {
+  const ok = e.target.closest('[data-approve]'), no = e.target.closest('[data-reject]');
+  if (ok) {
+    ok.disabled = true;
+    const { error } = await sb.rpc('admin_approve_application', { p_id: Number(ok.dataset.approve) });
+    toast(error ? 'Не вдалося: ' + error.message : 'Магазин створено, власнику пішло повідомлення в Telegram', error ? 'error' : 'ok');
+    loadShops();
+  } else if (no && confirm('Відхилити заявку?')) {
+    await sb.rpc('admin_reject_application', { p_id: Number(no.dataset.reject) });
+    loadShops();
+  }
+};
+
 async function loadShops() {
+  loadApps();
   $('#shops').innerHTML = '<p class="text-gray-500 text-sm">Завантаження…</p>';
   const { data = [], error } = await sb.rpc('admin_shops', { p_days: Number($('#sDays').value) });
   if (error) { $('#shops').innerHTML = `<p class="text-red-600 text-sm">${esc(error.message)}</p>`; return; }
