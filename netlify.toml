@@ -1,5 +1,7 @@
 [build]
   publish = "."
+  # збирає стилі сайту з усіх сторінок у css/tw.css
+  command = "npx -y tailwindcss@3 -c tailwind.config.js -i css/tw.in.css -o css/tw.css --minify"
 
 [[headers]]
   for = "/sw.js"
@@ -12,3 +14,9 @@
   to = "https://vmanevichah.com/:splat"
   status = 301
   force = true
+
+# Бібліотеки й іконки довго кешуються браузером
+[[headers]]
+  for = "/js/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"

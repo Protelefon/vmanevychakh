@@ -1,5 +1,5 @@
 // Спільний код для всіх сторінок: підключення, вхід, шапка, утиліти.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from './vendor/supabase.js'; // локальна копія: швидше, без чужих серверів
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_NAME, TELEGRAM_BOT } from './config.js';
 import { CITY } from './cities.js';
 export { CITY };
@@ -327,6 +327,15 @@ export async function initLayout(active = '') {
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   return { user, profile };
+  hideBoot();
+}
+
+// Екран завантаження (#boot у кожній сторінці) ховаємо, щойно сторінка готова
+export function hideBoot() {
+  const b = document.getElementById('boot');
+  if (!b) return;
+  b.classList.add('hide');
+  setTimeout(() => b.remove(), 300);
 }
 
 export async function refreshUnread() {

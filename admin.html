@@ -7,10 +7,13 @@
   <meta name="robots" content="noindex">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon.svg">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/css/tw.css">
+  <style>#boot{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#f9fafb;font-family:system-ui,-apple-system,sans-serif;transition:opacity .25s}#boot.hide{opacity:0;pointer-events:none}#boot .sp{width:44px;height:44px;border:4px solid #d1fae5;border-top-color:#047857;border-radius:50%;animation:bsp .8s linear infinite}#boot b{font-size:28px;font-weight:800;color:#047857}#boot b span{color:#111827}#boot p{margin:0;color:#4b5563;font-size:15px;text-align:center;padding:0 24px}@keyframes bsp{to{transform:rotate(360deg)}}</style>
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body class="bg-gray-50 text-gray-900 pb-24 md:pb-0">
+<div id="boot"><b>У<span>Маневичах</span></b><div class="sp"></div><p id="bootMsg">Нікуди не тікай, я завантажуюсь 😉</p></div>
+<script>(function(){var m=['Нікуди не тікай, я завантажуюсь 😉','Секундочку, розкладаю товари на полиці…','Біжу по свіжі оголошення 🏃','Ще мить — і все буде!','Протираю вітрину, вже майже ✨'];var p=document.getElementById('bootMsg');p.textContent=m[Math.floor(Math.random()*m.length)];setTimeout(function(){if(document.getElementById('boot'))p.textContent='Інтернет повільний, але я стараюсь 🐢';},7000);setTimeout(function(){var b=document.getElementById('boot');if(b)b.remove();},25000);})();</script>
 <main class="max-w-6xl mx-auto px-4 py-5">
   <h1 class="text-2xl font-bold">Адмінка</h1>
   <div id="stats" class="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3"></div>
