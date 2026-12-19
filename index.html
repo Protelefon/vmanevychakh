@@ -36,6 +36,8 @@
 
   <div id="cats" class="mt-4 flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
 
+  <div id="subcats" class="hidden mt-2 flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+
   <div id="shopBox"></div>
 
   <div class="mt-4 flex items-baseline justify-between">
@@ -57,7 +59,7 @@ await initLayout('home');
 const state = {
   q: param('q') || '', cat: param('cat') || '', loc: param('loc') || '',
   sort: param('sort') || 'new', pmin: param('pmin') || '', pmax: param('pmax') || '',
-  shop: param('shop') || '',
+  shop: param('shop') || '', sub: param('sub') || '',
   page: 0,
 };
 $('#q').value = state.q; $('#sort').value = state.sort;
@@ -116,7 +118,28 @@ else {
 
   const chip = (slug, label) => `<button data-cat="${esc(slug)}" class="shrink-0 px-3 py-2 rounded-full border text-sm whitespace-nowrap ${state.cat === slug ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white hover:bg-gray-100'}">${label}</button>`;
   $('#cats').innerHTML = chip('', 'Усі') + cats.map((c) => chip(c.slug, `${c.icon || ''} ${esc(c.name)}`)).join('');
-  $('#cats').onclick = (e) => { const b = e.target.closest('[data-cat]'); if (b) { state.cat = b.dataset.cat; apply(); } };
+  $('#cats').onclick = (e) => { const b = e.target.closest('[data-cat]'); if (b) { state.cat = b.dataset.cat; state.sub = ''; apply(); } };
+
+  // Підрозділи категорії (Аксесуари → Чохли, Скло…) — порядок кнопок
+  const SUB_ORDER = {
+    accessories: ['Чохли', 'Захисне скло', 'Зарядки', 'Шнури й перехідники', 'Павербанки', 'Для годинника', 'Для авто', 'Для ноутбука', 'Карти пам’яті', 'Батарейки', 'Штативи й лампи', 'Інше'],
+    electronics: ['Ноутбуки', 'Планшети', 'Навушники', 'Колонки', 'Смарт-годинники', 'Для комп’ютера', 'Інтернет і ТБ', 'Мікрофони', 'Відеоспостереження', 'Інше'],
+    phones: ['iPhone', 'Android', 'Кнопкові'],
+  };
+  async function renderSubcats() {
+    const box = $('#subcats');
+    const cat = catBySlug[state.cat];
+    if (!cat) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const { data = [] } = await sb.rpc('subcategory_counts', { p_category_id: cat.id });
+    const counts = Object.fromEntries((data || []).map((r) => [r.subcategory, r.n]));
+    const order = SUB_ORDER[state.cat] || [];
+    const names = [...order.filter((n) => counts[n]), ...Object.keys(counts).filter((n) => !order.includes(n))];
+    if (!names.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const sc = (val, label) => `<button data-sub="${esc(val)}" class="shrink-0 px-3 py-1.5 rounded-full text-sm whitespace-nowrap ${state.sub === val ? 'bg-gray-900 text-white' : 'bg-gray-100 hover:bg-gray-200'}">${label}</button>`;
+    box.innerHTML = sc('', 'Усе') + names.map((n) => sc(n, `${esc(n)} <span class="opacity-60">${counts[n]}</span>`)).join('');
+    box.classList.remove('hidden');
+  }
+  $('#subcats').onclick = (e) => { const b = e.target.closest('[data-sub]'); if (b) { state.sub = b.dataset.sub; apply(); } };
 
   const catBySlug = Object.fromEntries(cats.map((c) => [c.slug, c]));
 
@@ -128,6 +151,7 @@ else {
     const q = state.q.replace(/[,()%*\\]/g, ' ').trim();
     if (q) query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
     if (state.cat && catBySlug[state.cat]) query = query.eq('category_id', catBySlug[state.cat].id);
+    if (state.cat && state.sub) query = query.eq('subcategory', state.sub);
     if (state.loc) query = query.eq('locality', state.loc);
     if (state.pmin) query = query.gte('price', state.pmin);
     if (state.pmax) query = query.lte('price', state.pmax);
@@ -142,7 +166,7 @@ else {
     if (reset && !data.length) $('#empty').textContent = noFilters()
       ? 'Поки що оголошень від людей немає — подай перше!' : 'Нічого не знайдено. Спробуй змінити пошук.';
     $('#more').classList.toggle('hidden', data.length < PAGE_SIZE);
-    const title = state.q ? `Результати: «${esc(state.q)}»` : state.cat ? esc(catBySlug[state.cat]?.name || '')
+    const title = state.q ? `Результати: «${esc(state.q)}»` : state.cat ? esc(state.sub || catBySlug[state.cat]?.name || '')
       : shopBySlug[state.shop] ? 'Товари магазину' : noFilters() && shops.length ? 'Оголошення від людей' : 'Свіжі оголошення';
     $('#feedTitle').innerHTML = title;
   }
@@ -151,13 +175,14 @@ else {
     state.q = $('#q').value.trim(); state.loc = $('#loc').value; state.sort = $('#sort').value;
     state.pmin = $('#pmin').value; state.pmax = $('#pmax').value;
     const p = new URLSearchParams();
-    for (const k of ['q', 'cat', 'loc', 'sort', 'pmin', 'pmax', 'shop']) if (state[k] && !(k === 'sort' && state[k] === 'new')) p.set(k, state[k]);
+    for (const k of ['q', 'cat', 'sub', 'loc', 'sort', 'pmin', 'pmax', 'shop']) if (state[k] && !(k === 'sort' && state[k] === 'new')) p.set(k, state[k]);
     history.replaceState(null, '', p.toString() ? `?${p}` : '/');
     document.querySelectorAll('[data-cat]').forEach((b) => {
       const on = b.dataset.cat === state.cat;
       b.className = `shrink-0 px-3 py-2 rounded-full border text-sm whitespace-nowrap ${on ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white hover:bg-gray-100'}`;
     });
     renderShops();
+    renderSubcats();
     load(true);
   }
 
@@ -165,6 +190,7 @@ else {
   ['loc', 'sort'].forEach((id) => $('#' + id).onchange = apply);
   $('#more').onclick = () => { state.page++; load(false); };
   renderShops();
+  renderSubcats();
   load(true);
 }
 </script>

@@ -32,6 +32,39 @@ function categorySlug(p: Prod): string {
   return "accessories";
 }
 
+// Підрозділ усередині категорії (кнопки-фільтри на сайті)
+function subcategory(p: Prod, slug: string): string | null {
+  const c = (p.category || "").toLowerCase();
+  if (slug === "phones") return /кнопков/.test(c) ? "Кнопкові" : /iphone/.test(c) ? "iPhone" : "Android";
+  if (slug === "electronics") {
+    if (p.mainGroup?.id === "laptops") return "Ноутбуки";
+    if (/планшет/.test(c)) return "Планшети";
+    if (/навушник|гарнітур/.test(c)) return "Навушники";
+    if (/колонк/.test(c)) return "Колонки";
+    if (/смартгодин|фітнес/.test(c)) return "Смарт-годинники";
+    if (/миш|клавіатур|комп|комплектуюч/.test(c)) return "Для комп’ютера";
+    if (/модем|роутер|tv пристав/.test(c)) return "Інтернет і ТБ";
+    if (/мікрофон/.test(c)) return "Мікрофони";
+    if (/відео/.test(c)) return "Відеоспостереження";
+    return "Інше";
+  }
+  if (slug === "accessories") {
+    if (/чохл/.test(c)) return "Чохли";
+    if (/скло|плівк/.test(c)) return "Захисне скло";
+    if (/павербанк|power bank/.test(c)) return "Павербанки";
+    if (/годинник/.test(c)) return "Для годинника";
+    if (/ноутбук|мзп/.test(c)) return "Для ноутбука";
+    if (/автотрим|fm модул|автоаксес|прикурювач/.test(c)) return "Для авто";
+    if (/зарядн|блоки|бездротові зарядки/.test(c)) return "Зарядки";
+    if (/шнур|адаптер|перехідник/.test(c)) return "Шнури й перехідники";
+    if (/карти пам|флеш/.test(c)) return "Карти пам’яті";
+    if (/батарейк|акумулятор|акамулятор/.test(c)) return "Батарейки";
+    if (/штатив|кільцев/.test(c)) return "Штативи й лампи";
+    return "Інше";
+  }
+  return null;
+}
+
 function condition(p: Prod): "new" | "used" {
   return /(^|[\s\/])б\s*[\/\\]?\s*в(\s|$)/.test((p.category || "").toLowerCase()) ? "used" : "new";
 }
@@ -85,7 +118,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
   const existing = new Map<string, any>();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb.from("listings")
-      .select("id, external_id, status, title, price, photos, category_id, condition, description, stock, expires_at")
+      .select("id, external_id, status, title, price, photos, category_id, subcategory, condition, description, stock, expires_at")
       .eq("shop_id", shop.id).range(from, from + 999);
     if (error) throw error;
     data.forEach((l) => existing.set(l.external_id, l));
@@ -103,6 +136,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
   let added = 0, changed = 0;
   for (const p of products) {
     const ext = String(p.id);
+    const slug = categorySlug(p);
     const row = {
       user_id: shop.owner_id, shop_id: shop.id, external_id: ext,
       title: p.title.trim().slice(0, 100).padEnd(3, "."),
@@ -110,7 +144,8 @@ async function syncShop(shop: any, cats: Record<string, number>) {
       price: p.price && p.price > 0 ? Math.round(p.price) : null,
       is_negotiable: false,
       condition: condition(p),
-      category_id: cats[categorySlug(p)] ?? cats["other"],
+      category_id: cats[slug] ?? cats["other"],
+      subcategory: subcategory(p, slug),
       locality: shop.locality || "Маневичі",
       photos: p.image ? [p.image] : [],
       stock: p.residue ?? null,
@@ -122,7 +157,7 @@ async function syncShop(shop: any, cats: Record<string, number>) {
     if (old?.status === "blocked") continue; // модератор заблокував — не чіпаємо
     if (!old) { added++; rows.push(row); continue; }
     const same = old.status === "active" && old.title === row.title && Number(old.price ?? -1) === (row.price ?? -1) &&
-      old.category_id === row.category_id && old.condition === row.condition && old.description === row.description &&
+      old.category_id === row.category_id && old.subcategory === row.subcategory && old.condition === row.condition && old.description === row.description &&
       old.stock === row.stock && JSON.stringify(old.photos) === JSON.stringify(row.photos) &&
       new Date(old.expires_at).getTime() > refreshBefore;
     if (!same) { changed++; rows.push(row); }
