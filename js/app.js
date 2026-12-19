@@ -70,6 +70,48 @@ export function listingCard(l) {
   </a>`;
 }
 
+// ---------- Статистика для магазинів (перегляди, дзвінки, час на сторінці) ----------
+
+function visitorId() {
+  try {
+    let v = localStorage.getItem('vm_vid');
+    if (!v) { v = (crypto.randomUUID?.() || String(Math.random()).slice(2) + Date.now()).replace(/-/g, '').slice(0, 32); localStorage.setItem('vm_vid', v); }
+    return v;
+  } catch { return null; }
+}
+
+// kind: view | phone | site | shop_view | time
+export function track(kind, { listingId = null, shopId = null, seconds = null, beacon = false } = {}) {
+  const session = visitorId();
+  if (!session || !configured) return;
+  const body = { p_kind: kind, p_listing_id: listingId, p_shop_id: shopId, p_seconds: seconds, p_session: session };
+  if (beacon) {
+    // при закритті сторінки звичайний запит може не встигнути
+    fetch(`${SUPABASE_URL}/rest/v1/rpc/track_event`, {
+      method: 'POST', keepalive: true,
+      headers: { apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => {});
+    return;
+  }
+  sb.rpc('track_event', body).then(() => {}, () => {});
+}
+
+// Скільки часу людина реально дивилась сторінку (лише поки вкладка відкрита)
+export function trackTimeOnPage(opts) {
+  let visibleSince = document.visibilityState === 'visible' ? Date.now() : null;
+  let total = 0;
+  const flush = () => {
+    if (visibleSince) { total += Date.now() - visibleSince; visibleSince = null; }
+    const sec = Math.round(total / 1000);
+    if (sec >= 2) { track('time', { ...opts, seconds: Math.min(sec, 1800), beacon: true }); total = 0; }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush(); else visibleSince = Date.now();
+  });
+  addEventListener('pagehide', flush);
+}
+
 // ---------- Ліміти й термін показу ----------
 
 export const LISTING_DAYS = 60;

@@ -17,7 +17,7 @@
 
 <script type="module">
 import { SITE_NAME } from '/js/config.js';
-import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone, renderPhoneVerify, formatDate, daysLeft, listingErrorText, LISTING_DAYS } from '/js/app.js';
+import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone, renderPhoneVerify, formatDate, daysLeft, listingErrorText, LISTING_DAYS, track, trackTimeOnPage } from '/js/app.js';
 
 const { user, profile } = await initLayout();
 const id = Number(param('id'));
@@ -32,6 +32,7 @@ if (error || !l) {
   document.title = `${l.title} — ${SITE_NAME}`;
   sb.rpc('increment_views', { p_listing_id: id });
   const isOwner = user && user.id === l.user_id;
+  if (!isOwner && l.status === 'active') { track('view', { listingId: l.id }); trackTimeOnPage({ listingId: l.id }); }
   const shop = l.shop_id ? l.shops : null;
   const telHref = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
   const photos = l.photos?.length ? l.photos : [null];
@@ -71,7 +72,7 @@ if (error || !l) {
         ${shop && l.online_price ? `
         <div class="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-gray-700">
           🛒 Дешевше при замовленні на сайті магазину: <b class="text-emerald-700 whitespace-nowrap">${esc(formatPrice({ price: l.online_price }))}</b>
-          ${l.external_url ? `<a href="${esc(l.external_url)}" target="_blank" rel="noopener" class="block mt-1 font-semibold text-emerald-700">Замовити на сайті →</a>` : ''}
+          ${l.external_url ? `<a data-track="site" href="${esc(l.external_url)}" target="_blank" rel="noopener" class="block mt-1 font-semibold text-emerald-700">Замовити на сайті →</a>` : ''}
         </div>` : ''}
         <div class="mt-1 text-gray-600">📍 ${esc(l.locality)}</div>
         <div id="actions" class="mt-4 space-y-2"></div>
@@ -104,6 +105,8 @@ if (error || !l) {
       ${!isOwner ? '<button id="report" class="w-full text-sm text-gray-500 hover:text-red-600">⚠️ Поскаржитися на оголошення</button>' : ''}
     </aside>
   </div>`;
+
+  if (!isOwner) document.addEventListener('click', (e) => { const a = e.target.closest('[data-track]'); if (a) track(a.dataset.track, { listingId: l.id }); });
 
   document.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => {
     const s = $('#slides'); s.scrollTo({ left: s.clientWidth * Number(b.dataset.i), behavior: 'smooth' });
@@ -144,7 +147,7 @@ if (error || !l) {
     };
   } else if (l.status === 'active') {
     A.innerHTML = btn('write', shop ? '💬 Написати в магазин' : '💬 Написати продавцю', 'bg-emerald-600 hover:bg-emerald-700 text-white') +
-      (shop?.phone ? `<a href="${telHref(shop.phone)}" class="block text-center w-full font-semibold py-3 rounded-xl border hover:bg-gray-50">📞 ${esc(formatPhone(shop.phone))}</a>`
+      (shop?.phone ? `<a data-track="phone" href="${telHref(shop.phone)}" class="block text-center w-full font-semibold py-3 rounded-xl border hover:bg-gray-50">📞 ${esc(formatPhone(shop.phone))}</a>`
         : l.profiles?.phone_verified_at && l.profiles?.show_phone ? btn('phone', '📞 Показати телефон', 'border hover:bg-gray-50') : '');
     $('#write').onclick = async () => {
       if (!user) return signIn();
@@ -168,6 +171,7 @@ if (error || !l) {
       const b = e.currentTarget; b.disabled = true;
       const { data: p } = await sb.rpc('get_listing_phone', { p_listing_id: l.id });
       if (!p) { b.disabled = false; return toast('Продавець приховав номер — напишіть йому в чат', 'error'); }
+      track('phone', { listingId: l.id });
       b.outerHTML = `<a href="tel:${esc(p.replace(/[^\d+]/g, ''))}" class="block text-center w-full font-bold py-3 rounded-xl border text-lg">${esc(formatPhone(p))}</a>`;
     });
   }

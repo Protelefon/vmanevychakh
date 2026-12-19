@@ -44,6 +44,16 @@
     <div id="listings" class="mt-3"></div>
   </section>
 
+  <section id="tab-shops" class="mt-4 hidden">
+    <div class="flex flex-wrap items-center gap-2">
+      <select id="sDays" class="border rounded-xl px-3 py-2 bg-white">
+        <option value="7">За 7 днів</option><option value="30" selected>За 30 днів</option><option value="90">За 90 днів</option>
+      </select>
+      <span class="text-xs text-gray-500">1-го числа кожного місяця власникам магазинів автоматично йде звіт у Telegram.</span>
+    </div>
+    <div id="shops" class="mt-3 space-y-3"></div>
+  </section>
+
   <section id="tab-reports" class="mt-4 hidden">
     <div id="reports" class="space-y-3"></div>
   </section>
@@ -75,13 +85,48 @@ $('#stats').innerHTML = [
 ].map(([t, n, sub]) => `<div class="bg-white rounded-2xl shadow-sm p-4"><div class="text-2xl font-extrabold">${fmt(n)}</div><div class="text-sm text-gray-600">${t}</div>${sub ? `<div class="text-xs text-gray-400">${sub}</div>` : ''}</div>`).join('');
 
 // ---------- Вкладки ----------
-const TABS = [['users', 'Користувачі'], ['listings', 'Оголошення'], ['reports', `Скарги${sum?.reports_open ? ' · ' + sum.reports_open : ''}`]];
+const TABS = [['users', 'Користувачі'], ['listings', 'Оголошення'], ['shops', 'Магазини'], ['reports', `Скарги${sum?.reports_open ? ' · ' + sum.reports_open : ''}`]];
 let tab = 'users';
 function renderTabs() {
   $('#tabs').innerHTML = TABS.map(([k, t]) => `<button data-tab="${k}" class="shrink-0 px-4 py-2 rounded-full text-sm border ${tab === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white'}">${t}</button>`).join('');
   TABS.forEach(([k]) => $('#tab-' + k).classList.toggle('hidden', k !== tab));
 }
-$('#tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; renderTabs(); if (tab === 'listings') loadListings(); } };
+$('#tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; renderTabs(); if (tab === 'listings') loadListings(); if (tab === 'shops') loadShops(); } };
+
+// ---------- Магазини: статистика і звіт ----------
+const fmtTime = (sec) => { sec = Number(sec || 0); const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? `${h} год ${m} хв` : `${m} хв`; };
+async function loadShops() {
+  $('#shops').innerHTML = '<p class="text-gray-500 text-sm">Завантаження…</p>';
+  const { data = [], error } = await sb.rpc('admin_shops', { p_days: Number($('#sDays').value) });
+  if (error) { $('#shops').innerHTML = `<p class="text-red-600 text-sm">${esc(error.message)}</p>`; return; }
+  $('#shops').innerHTML = (data || []).map((s) => {
+    const r = s.report || {};
+    const cell = (n, t) => `<div class="bg-gray-50 rounded-xl p-3"><div class="text-xl font-extrabold">${n}</div><div class="text-xs text-gray-600">${t}</div></div>`;
+    const top = (r.top_views || []).map((t) => `<li><a href="/listing.html?id=${t.id}" target="_blank" class="hover:underline">${esc(t.title)}</a> — <b>${fmt(t.n)}</b></li>`).join('');
+    return `<div class="bg-white rounded-2xl shadow-sm p-4">
+      <div class="flex flex-wrap items-center gap-2 justify-between">
+        <div><a href="/?shop=${esc(s.slug)}" target="_blank" class="font-bold text-lg hover:underline">🏪 ${esc(s.name)}</a>
+          <div class="text-xs text-gray-500">Власник: ${esc(s.owner_name || '—')} · Telegram: ${s.owner_telegram ? '✅ підключено' : '❌ не підключено (звіт не дійде)'} · Синхронізація: ${s.last_sync_at ? esc(timeAgo(s.last_sync_at)) : '—'}</div></div>
+        <button data-send-report="${s.id}" ${s.owner_telegram ? '' : 'disabled'} class="px-3 py-2 rounded-xl text-sm font-semibold ${s.owner_telegram ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-400'}">📨 Надіслати звіт у Telegram</button>
+      </div>
+      <div class="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
+        ${cell(fmt(r.views), '👁 Переглядів товарів')}${cell(fmt(r.visitors), '🙋 Відвідувачів')}
+        ${cell(fmt(r.phone), '📞 Натиснули на номер')}${cell(fmt(r.chats), '💬 Написали в чат')}
+        ${cell(fmt(r.site), '🛒 Перейшли на сайт магазину')}${cell(fmtTime(r.seconds), '⏱ Час на товарах')}
+        ${cell(fmt(r.shop_views), '🏪 Відкрили сторінку магазину')}${cell(fmt(r.active), '📦 Товарів на сайті')}
+      </div>
+      ${top ? `<div class="mt-3 text-sm"><div class="font-semibold">🏆 Найпопулярніші товари</div><ol class="list-decimal ml-5 mt-1 space-y-0.5">${top}</ol></div>` : '<p class="mt-3 text-sm text-gray-500">Статистика збирається з 19 грудня 2026 — перші цифри з’являться, щойно люди почнуть переглядати товари.</p>'}
+    </div>`;
+  }).join('') || '<p class="text-gray-500 text-sm">Магазинів ще немає.</p>';
+}
+$('#sDays').onchange = loadShops;
+$('#shops').onclick = async (e) => {
+  const b = e.target.closest('[data-send-report]'); if (!b) return;
+  b.disabled = true;
+  const { error } = await sb.rpc('admin_send_shop_report', { p_shop_id: Number(b.dataset.sendReport) });
+  toast(error ? 'Не вдалося надіслати' : 'Звіт за 30 днів надіслано власнику в Telegram', error ? 'error' : 'ok');
+  b.disabled = false;
+};
 renderTabs();
 
 // ---------- Таблиця оголошень (спільна для вкладки й картки користувача) ----------

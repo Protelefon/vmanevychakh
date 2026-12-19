@@ -51,7 +51,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, listingCard, getCategories, getLocalities, configured, CITY } from '/js/app.js';
+import { sb, $, esc, param, initLayout, listingCard, getCategories, getLocalities, configured, CITY, track, trackTimeOnPage } from '/js/app.js';
 import { PAGE_SIZE } from '/js/config.js';
 
 await initLayout('home');
@@ -76,9 +76,11 @@ else {
   const telHref = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
 
   // Головна без фільтрів: стрічка товарів магазинів; ?shop=slug — сторінка магазину
+  let trackedShop = null;
   async function renderShops() {
     const box = $('#shopBox');
     const shop = shopBySlug[state.shop];
+    if (shop && trackedShop !== shop.id) { trackedShop = shop.id; track('shop_view', { shopId: shop.id }); trackTimeOnPage({ shopId: shop.id }); }
     if (shop) {
       box.innerHTML = `
       <div class="mt-4 bg-white rounded-2xl shadow-sm p-4 flex flex-col sm:flex-row sm:items-center gap-3">

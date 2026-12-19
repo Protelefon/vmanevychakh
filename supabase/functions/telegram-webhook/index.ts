@@ -49,6 +49,59 @@ const MESSAGE_DELAY_MS = 20_000; // якщо людина зараз у чаті
 async function handleInternal(p: any) {
   if (p?.type === "new_message" && Number(p.message_id)) return notifyNewMessage(Number(p.message_id));
   if (p?.type === "expiring") return notifyExpiring();
+  if (p?.type === "shop_reports") return sendShopReports(p.period === "last_30" ? "last_30" : "last_month", Number(p.shop_id) || null);
+}
+
+// ---------- Звіт магазинам (1-го числа за минулий місяць або за 30 днів на вимогу адміна) ----------
+
+const fmtN = (n: unknown) => Number(n || 0).toLocaleString("uk-UA");
+function fmtTime(sec: number) {
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h ? `${h} год ${m} хв` : `${m} хв`;
+}
+
+async function sendShopReports(period: "last_month" | "last_30", onlyShop: number | null) {
+  // Межі періоду за київським часом
+  const now = new Date();
+  let from: Date, to: Date, label: string;
+  if (period === "last_month") {
+    const kyiv = new Date(now.toLocaleString("en-US", { timeZone: "Europe/Kyiv" }));
+    const y = kyiv.getMonth() === 0 ? kyiv.getFullYear() - 1 : kyiv.getFullYear();
+    const mIdx = (kyiv.getMonth() + 11) % 12;
+    from = new Date(Date.UTC(y, mIdx, 1) - 2 * 3600_000);
+    to = new Date(Date.UTC(mIdx === 11 ? y + 1 : y, (mIdx + 1) % 12, 1) - 2 * 3600_000);
+    label = "за " + new Date(Date.UTC(y, mIdx, 15)).toLocaleDateString("uk-UA", { month: "long", year: "numeric" });
+  } else {
+    to = now; from = new Date(now.getTime() - 30 * 86_400_000);
+    label = "за останні 30 днів";
+  }
+
+  let q = sb.from("shops").select("id, name, slug, owner_id").eq("is_active", true);
+  if (onlyShop) q = q.eq("id", onlyShop);
+  const { data: shops } = await q;
+  for (const shop of shops ?? []) {
+    const { data: owner } = await sb.from("profiles").select("telegram_id").eq("id", shop.owner_id).maybeSingle();
+    if (!owner?.telegram_id) continue;
+    const { data: r } = await sb.rpc("shop_report", { p_shop_id: shop.id, p_from: from.toISOString(), p_to: to.toISOString() });
+    if (!r) continue;
+    const top = (r.top_views ?? []).slice(0, 5)
+      .map((t: { title: string; n: number }, i: number) => `${i + 1}. ${esc(clip(t.title, 50))} — ${fmtN(t.n)}`).join("\n");
+    const topPhone = (r.top_phone ?? []).slice(0, 3)
+      .map((t: { title: string; n: number }) => `• ${esc(clip(t.title, 50))} — ${fmtN(t.n)}`).join("\n");
+    const text =
+      `📊 <b>Звіт УМаневичах для «${esc(shop.name)}»</b>\n${label}\n\n` +
+      `👁 Переглядів товарів: <b>${fmtN(r.views)}</b>\n` +
+      `🙋 Відвідувачів: <b>${fmtN(r.visitors)}</b>\n` +
+      `📞 Натиснули на ваш номер: <b>${fmtN(r.phone)}</b>\n` +
+      `💬 Написали в чат: <b>${fmtN(r.chats)}</b>\n` +
+      (r.site ? `🛒 Перейшли на ваш сайт: <b>${fmtN(r.site)}</b>\n` : "") +
+      `⏱ Провели часу на ваших товарах: <b>${fmtTime(Number(r.seconds) || 0)}</b>\n` +
+      `📦 Товарів на сайті зараз: <b>${fmtN(r.active)}</b>\n` +
+      (top ? `\n🏆 <b>Найпопулярніші товари</b>\n${top}\n` : "") +
+      (topPhone ? `\n📞 <b>Частіше дзвонили щодо</b>\n${topPhone}\n` : "");
+    await send(owner.telegram_id, text, { inline_keyboard: [[{ text: "Відкрити мій магазин", url: `${SITE}/?shop=${shop.slug}` }]] });
+    await sleep(60);
+  }
 }
 
 async function notifyNewMessage(messageId: number) {
