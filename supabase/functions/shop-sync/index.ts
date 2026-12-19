@@ -10,7 +10,7 @@ const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 });
 
 const KEEP_DAYS = 3; // якщо синхронізація зупиниться, товари самі зникнуть через 3 дні
-const DETAILS_PER_RUN = 80;        // скільки карток товару (усі фото + опис) забираємо за один прохід
+const DETAILS_PER_RUN = 400;       // скільки карток товару (усі фото + опис) забираємо за один прохід
 const DETAILS_MAX_AGE_DAYS = 3;    // як часто оновлюємо фото й опис кожного товару
 const MAX_PHOTOS = 8;
 
