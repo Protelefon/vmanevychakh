@@ -1,6 +1,8 @@
 // Спільний код для всіх сторінок: підключення, вхід, шапка, утиліти.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_NAME, TELEGRAM_BOT } from './config.js';
+import { CITY } from './cities.js';
+export { CITY };
 
 export const configured = !SUPABASE_URL.includes('ВАШ-ПРОЄКТ') && !SUPABASE_ANON_KEY.includes('ВСТАВ');
 export const sb = createClient(
@@ -231,7 +233,7 @@ export async function initLayout(active = '') {
   header.className = 'bg-white border-b sticky top-0 z-40';
   header.innerHTML = `
     <div class="max-w-6xl mx-auto px-4 h-14 flex items-center gap-3">
-      <a href="/" class="font-extrabold text-xl text-emerald-700 whitespace-nowrap">В<span class="text-gray-900">Маневичах</span></a>
+      <a href="/" class="font-extrabold text-xl text-emerald-700 whitespace-nowrap">${esc(CITY.prefix)}<span class="text-gray-900">${esc(CITY.name)}</span></a>
       <div class="flex-1"></div>
       <a href="/chats.html" class="hidden md:flex relative items-center gap-1 px-3 py-2 rounded-lg hover:bg-gray-100 ${active === 'chats' ? 'text-emerald-700' : 'text-gray-700'}">
         💬 Чати <span data-unread class="hidden absolute -top-0.5 right-0 bg-red-600 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] px-1 grid place-items-center"></span>
@@ -304,7 +306,7 @@ export async function getCategories() {
 }
 export async function getLocalities() {
   if (_locs) return _locs;
-  const { data } = await sb.from('localities').select('*').order('sort').order('name');
+  const { data } = await sb.from('localities').select('*').eq('city_id', CITY.id).order('sort').order('name');
   return (_locs = data || []);
 }
 

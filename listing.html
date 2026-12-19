@@ -16,6 +16,7 @@
 </main>
 
 <script type="module">
+import { SITE_NAME } from '/js/config.js';
 import { sb, $, esc, param, initLayout, photoUrl, formatPrice, timeAgo, toast, signIn, formatPhone, renderPhoneVerify, formatDate, daysLeft, listingErrorText, LISTING_DAYS } from '/js/app.js';
 
 const { user, profile } = await initLayout();
@@ -28,7 +29,7 @@ const { data: l, error } = await sb.from('listings')
 if (error || !l) {
   $('#box').innerHTML = 'Оголошення не знайдено або його видалено. <a href="/" class="text-emerald-700 underline">На головну</a>';
 } else {
-  document.title = `${l.title} — ВМаневичах`;
+  document.title = `${l.title} — ${SITE_NAME}`;
   sb.rpc('increment_views', { p_listing_id: id });
   const isOwner = user && user.id === l.user_id;
   const shop = l.shop_id ? l.shops : null;

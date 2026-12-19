@@ -1,4 +1,4 @@
-// ВМаневичах — Telegram-бот для підтвердження номера телефону.
+// УМаневичах — Telegram-бот для підтвердження номера телефону.
 // Supabase Edge Function. Секрет: TELEGRAM_BOT_TOKEN (Edge Functions → Secrets).
 // "Enforce JWT verification" має бути ВИМКНЕНО (Telegram не надсилає JWT).
 // Після розгортання відкрийте .../functions/v1/telegram-webhook?setup=1 один раз.
@@ -156,7 +156,7 @@ Deno.serve(async (req) => {
       const token = msg.text.split(/\s+/)[1] ?? "";
       if (!UUID_RE.test(token)) {
         await send(chatId,
-          `Вітаю! Це бот сайту <b>ВМаневичах</b>. Тут приходять сповіщення про нові повідомлення в чатах.\n\nЩоб підтвердити номер, зайдіть на ${SITE}, відкрийте «Моє» і натисніть «Підтвердити номер через Telegram».`);
+          `Вітаю! Це бот сайту <b>УМаневичах</b>. Тут приходять сповіщення про нові повідомлення в чатах.\n\nЩоб підтвердити номер, зайдіть на ${SITE}, відкрийте «Моє» і натисніть «Підтвердити номер через Telegram».`);
         return json({ ok: true });
       }
       const { data: v } = await sb.from("phone_verifications")
@@ -169,7 +169,7 @@ Deno.serve(async (req) => {
       }
       await sb.from("phone_verifications").update({ chat_id: chatId }).eq("token", token);
       await send(chatId,
-        "Щоб підтвердити свій номер для <b>ВМаневичах</b>, натисніть кнопку <b>«📱 Поділитися номером»</b> внизу.",
+        "Щоб підтвердити свій номер для <b>УМаневичах</b>, натисніть кнопку <b>«📱 Поділитися номером»</b> внизу.",
         {
           keyboard: [[{ text: "📱 Поділитися номером", request_contact: true }]],
           resize_keyboard: true,
@@ -199,7 +199,7 @@ Deno.serve(async (req) => {
         .eq("phone", phone).not("phone_verified_at", "is", null).neq("id", v.user_id).limit(1);
       if (other && other.length) {
         await send(chatId,
-          "Цей номер уже підтверджено в іншому акаунті ВМаневичах. Увійдіть на сайт тим акаунтом Google, яким користувалися раніше, або напишіть адміністратору.",
+          "Цей номер уже підтверджено в іншому акаунті УМаневичах. Увійдіть на сайт тим акаунтом Google, яким користувалися раніше, або напишіть адміністратору.",
           { remove_keyboard: true });
         return json({ ok: true });
       }

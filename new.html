@@ -71,7 +71,7 @@
 </main>
 
 <script type="module">
-import { sb, $, esc, param, initLayout, requireUser, getCategories, getLocalities, getProfile, photoUrl, compressImage, toast, renderPhoneVerify, listingErrorText, LISTING_DAYS } from '/js/app.js';
+import { sb, $, esc, param, initLayout, requireUser, getCategories, getLocalities, getProfile, photoUrl, compressImage, toast, renderPhoneVerify, listingErrorText, LISTING_DAYS, CITY } from '/js/app.js';
 import { MAX_PHOTOS } from '/js/config.js';
 
 await initLayout('new');
@@ -199,7 +199,7 @@ $('#form').onsubmit = async (e) => {
       const removed = originalPaths.filter((p) => !paths.includes(p));
       if (removed.length) await sb.storage.from('listing-photos').remove(removed);
     } else {
-      const { data, error } = await sb.from('listings').insert({ ...row, user_id: user.id }).select('id').single();
+      const { data, error } = await sb.from('listings').insert({ ...row, user_id: user.id, city_id: CITY.id }).select('id').single();
       if (error) throw error;
       id = data.id;
     }
