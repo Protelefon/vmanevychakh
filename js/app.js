@@ -326,8 +326,8 @@ export async function initLayout(active = '') {
     }
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-  return { user, profile };
   hideBoot();
+  return { user, profile };
 }
 
 // Екран завантаження (#boot у кожній сторінці) ховаємо, щойно сторінка готова
